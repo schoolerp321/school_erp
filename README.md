@@ -1,2 +1,3 @@
-# school_erp
-This is the application for the school management
+# School ERP Platform
+
+## This is the school management application.
