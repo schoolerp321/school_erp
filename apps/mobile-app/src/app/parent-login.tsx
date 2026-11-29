@@ -3,12 +3,12 @@ import { useState } from "react";
 import { View, StyleSheet, TextInput, Alert } from "react-native";
 import { router } from "expo-router";
 
-import { AppScreen } from "../src/components/common/AppScreen";
-import { AppText } from "../src/components/ui/AppText";
-import { AppButton } from "../src/components/ui/AppButton";
+import { AppScreen } from "../components/common/AppScreen";
+import { AppText } from "../components/ui/AppText";
+import { AppButton } from "../components/ui/AppButton";
 
-import { colors } from "../src/theme/colors";
-import { spacing } from "../src/theme/spacing";
+import { colors } from "../theme/colors";
+import { spacing } from "../theme/spacing";
 
 export default function ParentLogin() {
   const [mobile, setMobile] = useState("");

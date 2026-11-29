@@ -9,12 +9,12 @@ import {
 
 import { router } from "expo-router";
 
-import { AppScreen } from "../src/components/common/AppScreen";
-import { AppText } from "../src/components/ui/AppText";
-import { AppButton } from "../src/components/ui/AppButton";
+import { AppScreen } from "../../src/components/common/AppScreen";
+import { AppText } from "../../src/components/ui/AppText";
+import { AppButton } from "../../src/components/ui/AppButton";
 
-import { colors } from "../src/theme/colors";
-import { spacing } from "../src/theme/spacing";
+import { colors } from "../../src/theme/colors";
+import { spacing } from "../../src/theme/spacing";
 
 export default function TeacherLogin() {
   const [username, setUsername] = useState("");
