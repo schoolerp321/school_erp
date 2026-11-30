@@ -1,7 +1,17 @@
 {
   "expo": {
-    "name": "School ERP",
-    "slug": "school-erp",
-    "scheme": "schoolerp"
+    "name": "School ERP Teacher",
+    "slug": "school-erp-teacher",
+    "scheme": "schoolerpteacher",
+    "version": "1.0.0",
+    "android": {
+      "package": "com.schoolerp.teacher"
+    },
+    "ios": {
+      "bundleIdentifier": "com.schoolerp.teacher"
+    },
+    "plugins": [
+      "expo-secure-store"
+    ]
   }
 }
