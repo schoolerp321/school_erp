@@ -10,6 +10,7 @@ export type ApplicationStatus =
   | 'waitlisted'
   | 'payment_pending' // approved, awaiting fee payment
   | 'enrolled' // fee paid + student profile created
+  | 'withdrawn'
 
 export type ApplicationSource = 'online' | 'offline'
 
@@ -23,6 +24,7 @@ export interface ApplicationDocument {
 
 export interface AdmissionApplication {
   id: string // e.g. "APP-2026-0042"
+  applicationNumber?: string
   status: ApplicationStatus
   source: ApplicationSource
   createdAt: string
@@ -34,6 +36,7 @@ export interface AdmissionApplication {
   dateOfBirth: string
   gender: 'male' | 'female' | 'other'
   applyingForClassId: string
+  applyingForClassName?: string
 
   // guardian info
   guardianName: string
@@ -84,6 +87,7 @@ export const STATUS_LABELS: Record<ApplicationStatus, string> = {
   waitlisted: 'Waitlisted',
   payment_pending: 'Payment pending',
   enrolled: 'Enrolled',
+  withdrawn: 'Withdrawn',
 }
 
 export const STATUS_COLORS: Record<
@@ -99,4 +103,5 @@ export const STATUS_COLORS: Record<
   waitlisted: 'secondary',
   payment_pending: 'warning',
   enrolled: 'success',
+  withdrawn: 'default',
 }

@@ -1,12 +1,12 @@
 # School Management ERP — Entity Relationship Diagrams
 
 - **Document:** Logical ERD reference
-- **Source baseline:** School Management ERP Database Design Document v1.2
+- **Source baseline:** School Management ERP Database Design Document v1.3
 - **Database:** PostgreSQL
 - **ORM:** Prisma
 **Diagram format:** Mermaid `erDiagram`
 
-> **Important:** These are logical domain ERDs transcribed from the v1.2 database design baseline. They are intended for design discussion and implementation planning. They are not generated from a live Prisma schema or PostgreSQL database. Before production, validate every foreign key, column, nullability rule, index, constraint, and delete behavior against the reviewed Prisma schema and migrations.
+> **Important:** These are logical domain ERDs transcribed from the v1.3 database design baseline. They are intended for design discussion and implementation planning. They are not generated from a live Prisma schema or PostgreSQL database. Before production, validate every foreign key, column, nullability rule, index, constraint, and delete behavior against the reviewed Prisma schema and migrations.
 
 ## How to use this file
 
@@ -194,9 +194,23 @@ erDiagram
         uuid id PK
         varchar application_number UK
         uuid academic_year_id FK
+        uuid applying_for_class_id FK
         uuid converted_student_id FK
-        varchar application_mode
-        varchar status
+        enum application_mode
+        enum status
+        varchar student_first_name
+        varchar student_last_name
+        date date_of_birth
+        varchar gender
+        varchar guardian_name
+        varchar guardian_relation
+        varchar guardian_phone
+        varchar guardian_email
+        text address
+        text correction_note
+        text rejection_reason
+        uuid reviewed_by FK
+        timestamptz reviewed_at
     }
     application_documents {
         uuid id PK
@@ -948,7 +962,7 @@ erDiagram
 - `notifications.reference_type` plus `reference_id` is a polymorphic reference pair, not a database-enforced foreign key; validate the referenced target in the backend.
 - Each notification can have multiple channel delivery attempts.
 - Push deliveries may reference `device_tokens`; SMS, email and WhatsApp deliveries do not require a device token.
-- `notification_templates` is included as a template catalogue. **Do not assume `notifications.template_id` exists**: the v1.2 detailed `notifications` table does not list that FK. Add it only through an explicitly approved schema change.
+- `notification_templates` is a separate catalogue. The v1.3 demo baseline intentionally omits `notifications.template_id`; each notification stores the rendered title/body. Reconsider the FK only through an explicitly approved production schema change.
 - `school_calendars.academic_year_id` is unique, giving one primary calendar per academic year in the initial model.
 - `file_metadata` stores the private object key and metadata, not a permanent signed URL. File bytes live in private Google Cloud Storage.
 - Student, staff, application, homework and report-card file associations reference `file_metadata` through their typed association tables.
@@ -1001,7 +1015,6 @@ Before implementation is considered complete:
 - [ ] Verify marks-range validation and immutable report-card snapshots.
 - [ ] Verify timetable teacher/class conflict checks.
 - [ ] Verify private file authorization and malware-scan state before download.
-- [ ] Resolve the `notifications.template_id` question explicitly; do not silently add the FK.
 - [ ] Compare generated ERDs from the actual Prisma schema against these logical diagrams.
 
 ## Source and version notes

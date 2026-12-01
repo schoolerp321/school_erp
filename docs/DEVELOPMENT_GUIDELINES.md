@@ -3,7 +3,7 @@
 - **Document version:** 1.0
 - **Status:** Engineering working standard
 - **Applies to:** Admin Web, Parent App, Teacher App, NestJS API, PostgreSQL database, integrations and deployment
-**Architecture baseline:** SDD v1.2 · DDD v1.2 · API Design Document v1.1 · ER Diagrams v1.2
+**Architecture baseline:** SDD v1.3 · DDD v1.3 · API Design Document v1.4 · ER Diagrams v1.2
 
 > **Purpose:** This document defines how the engineering team should plan, implement, review, test and release the School Management ERP. It is intended to be used by developers and AI coding assistants (including Codex) as a practical development rulebook.
 
@@ -65,9 +65,9 @@ The project has separate documents with separate responsibilities:
 | Document | Authority |
 |---|---|
 | PRD / approved requirements | What the product must do and what is in scope |
-| SDD v1.2 | System architecture, module boundaries, infrastructure, security principles and end-to-end workflows |
-| DDD v1.2 | Database entities, relationships, constraints, lifecycle and transaction rules |
-| API Design v1.1 | HTTP routes, request/response contracts, validation and status codes |
+| SDD v1.3 | System architecture, module boundaries, infrastructure, security principles, demo assumptions and end-to-end workflows |
+| DDD v1.3 | Database entities, relationships, constraints, lifecycle and transaction rules |
+| API Design v1.4 | HTTP routes, request/response contracts, validation and status codes |
 | ER Diagrams v1.2 | Visual/logical relationship reference derived from the DDD |
 | This document | Engineering practices for implementing and validating the above |
 
@@ -355,6 +355,8 @@ Adapt this structure to the repository's conventions; do not create empty folder
 - Provider adapters encapsulate Razorpay, Firebase, GCS, SMS and push integrations.
 - Do not return raw Prisma models directly from controllers. Map to explicit response DTOs.
 - Do not let controllers call Prisma directly.
+- Every protected business route must declare its required permissions with `@RequirePermissions(...)`. The global permission guard denies routes without an explicit policy. Use `@AllowAuthenticated()` only for authenticated identity/session routes such as `/me`; public health or intake routes must use the narrowly scoped `@Public()` decorator.
+- Route permission checks do not replace record- or field-level authorization. Implement those checks in the owning use case/repository policy for every requested resource and returned field.
 
 ### 7.3 Validation and error handling
 
@@ -398,7 +400,7 @@ Do not assume that a frontend disabled button prevents duplicate requests. Enfor
 
 ## 8. API implementation rules
 
-The API Design Document v1.1 defines the proposed V1 contract.
+The API Design Document v1.4 defines the V1 demo contract.
 
 ### 8.1 HTTP conventions
 
@@ -475,7 +477,7 @@ Paginated response:
 
 ### 9.1 Naming and data types
 
-Follow DDD v1.2:
+Follow DDD v1.3:
 
 - Tables and columns: lowercase `snake_case`, consistent pluralization.
 - Primary keys: UUID.
@@ -527,7 +529,7 @@ Use deliberate `ON DELETE` behavior. Do not apply blanket cascading deletes to a
 ### 9.5 Known schema cautions
 
 - The DDD ERDs are logical, not generated from a live database. Validate exact FKs and nullability against Prisma migrations.
-- `notifications.template_id` is not confirmed in the detailed DDD table definition. Do not add or assume this FK without an approved DDD change.
+- The DDD/API demo baseline intentionally omits `notifications.template_id`; rendered notification content is stored on the notification. Reconsider a template FK only through an approved production schema change.
 - The DDD lists `staff_roles` as a reference catalogue but does not define a staff-to-staff-role junction table. Do not invent one without approval.
 - Validate nullable associations and partial unique indexes in actual PostgreSQL migrations.
 
@@ -676,7 +678,7 @@ Examples:
 - Push notification adapter.
 - SMS/email provider adapter.
 
-Provider selection/configuration that is still open must remain configurable and documented. Do not invent provider credentials or assume a provider is approved.
+Use the synthetic-data demo providers and mock delivery adapters in API Design v1.4 for the demo. Keep production provider selection configurable and documented until approved; never invent provider credentials or use live credentials in demo environments.
 
 ### 12.2 Webhooks
 
@@ -973,24 +975,21 @@ Do not implement every module's frontend before its underlying API, authorizatio
 
 ---
 
-## 19. Open decisions register
+## 19. Demo baseline and production decisions
 
-The engineering team must not silently decide unresolved school or product policies. Maintain an owner and due date for each.
+Use the concrete synthetic-data defaults in API Design v1.4 and its authorization matrix for the demo. Do not reopen these decisions during implementation without updating the API contract and dependent documents. They are not approved school policy.
 
-Examples to resolve before the affected feature is finalized:
+Before real users, student records, or live payments, assign an owner and due date for production review of:
 
-- Exact admission form fields, document requirements and admission decision policy.
-- Admission payment amount, refundability and when payment is required.
-- Fee component definitions, installment schedule, discounts, concessions, late fees and excess credit handling.
-- Offline payment methods, receipt numbering and approval/reconciliation process.
-- Attendance sessions, cut-off time, late/half-day policy and correction approvers.
-- Exam types, grading scales, rounding rules, absent/exempt treatment and report-card layout.
+- Admission form fields, document requirements, verification, decision policy, payment amount and refundability.
+- Fee components, installments, discounts, concessions, late fees, excess-credit handling, offline payments, receipt numbering and reconciliation.
+- Attendance sessions, cut-off times, late/half-day policy, correction approvers and leave rules.
+- Exam types, grading scales, rounding, absent/exempt treatment, moderation and report-card layout.
 - Timetable periods, breaks, substitutions and conflict resolution.
-- Notification providers, consent, templates, language and retry policy.
-- Data retention, deletion, export and privacy approval.
-- Production support ownership, service targets and incident escalation.
-- Redis evaluation and decision before production.
-- Multi-school tenancy: explicitly out of initial implementation scope unless formally approved.
+- Notification providers, consent, sender identity, templates, language and delivery/retry policy.
+- Data retention, deletion, export, privacy/legal approval and production support ownership, service targets and incident escalation.
+- Distributed rate limiting (including Redis evaluation) and production monitoring/recovery requirements.
+- Multi-school tenancy, which remains out of the initial implementation scope unless formally approved.
 
 ---
 

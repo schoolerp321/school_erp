@@ -26,12 +26,13 @@ export const useTeacherSession = create<SessionState>((set) => ({
   },
   async signIn(identifier, password) {
     const session = await auth.signIn(identifier, password);
-    await auth.save(session.token);
+    await auth.save();
     setApiToken(session.token);
     set({ session });
   },
   async signOut() {
     await auth.save();
+    await auth.signOut();
     setApiToken();
     set({ session: undefined });
   },

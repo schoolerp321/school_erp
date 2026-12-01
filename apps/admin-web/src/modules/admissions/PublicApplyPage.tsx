@@ -15,7 +15,7 @@ import {
 } from '@mui/material'
 import { createApplication, payAdmissionFee, trackApplication } from './api'
 import { ApplicationForm, type ApplicationFormValues } from './ApplicationForm'
-import { isMockMode } from '@/shared/lib/firebase'
+import { isAdmissionsMockMode as isMockMode } from '@/shared/lib/firebase'
 import { STATUS_COLORS, STATUS_LABELS } from './types'
 
 const DRAFT_KEY = 'erp.apply.draft'
@@ -36,9 +36,10 @@ function ApplyTab() {
   const submitMutation = useMutation({
     mutationFn: createApplication,
     onSuccess: (app) => {
-      setSubmittedId(app.id)
+      setSubmittedId(app.applicationNumber ?? ('id' in app ? app.id : ''))
       try { localStorage.removeItem(DRAFT_KEY) } catch { /* storage may be unavailable */ }
       void queryClient.invalidateQueries({ queryKey: ['applications'] })
+      void queryClient.invalidateQueries({ queryKey: ['application-summary'] })
     },
   })
 
@@ -47,8 +48,7 @@ function ApplyTab() {
       <Alert severity="success" sx={{ mt: 2 }}>
         <Typography variant="h6">Application submitted</Typography>
         <Typography>
-          Your application ID is <strong>{submittedId}</strong>. Save this ID — you can use it
-          with your phone number in the "Track status" tab to follow your application.
+          Your application number is <strong>{submittedId}</strong>. Save it for school-office follow-up.
         </Typography>
       </Alert>
     )
@@ -101,6 +101,12 @@ function TrackTab() {
     onSuccess: (app) =>
       setResult((r) => (r?.id === app.id ? { ...r, status: app.status, paymentStatus: app.paymentStatus } : r)),
   })
+
+  if (!isMockMode) {
+    return <Alert severity="info" sx={{ mt: 2 }}>
+      Public application status lookup and payment are disabled for the demo. Keep the application number and contact the school office for updates.
+    </Alert>
+  }
 
   return (
     <Box sx={{ maxWidth: 480, mt: 2 }}>

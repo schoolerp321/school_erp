@@ -4,18 +4,18 @@ SCHOOL MANAGEMENT ERP
 Implementation-ready architecture blueprint
 
 
-Version 1.2  |  1 December 2026  |  Consolidated architecture baseline
+Version 1.3  |  1 December 2026  |  Demo baseline aligned with API v1.4
 
 Document Control
 
 | Attribute | Value |
 | --- | --- |
 | Document | School Management ERP – System Design Document |
-| Version / status | 1.2 – Consolidated architecture baseline |
+| Version / status | 1.3 – Consolidated architecture and synthetic-data demo baseline |
 | Date | 1 December 2026 |
 | Audience | Product owner, engineering, QA, cloud/DevOps and school technical stakeholders |
 | Requirements baseline | Previously agreed PRD; PRD remains authoritative for product scope |
-| Companion documents | DDD v1.2 and ER Diagrams v1.2; API Design v1.1 |
+| Companion documents | DDD v1.3 and ER Diagrams v1.2; API Design v1.4 |
 | Approval | Consolidated architecture approved before document generation |
 
 Revision History
@@ -24,6 +24,7 @@ Revision History
 | --- | --- | --- |
 | 1.0 | 30 Nov 2026 | Initial SDD based on the discussed architecture decisions and approved consolidated architecture. |
 | 1.2 | 1 Dec 2026 | Reconciled companion-document versions and added traceable workflow and lifecycle references. |
+| 1.3 | 1 Dec 2026 | Aligned demo provider, payment, attendance/leave, grading, capacity, reporting and retention assumptions with API Design v1.4; retained production approvals as follow-up. |
 
 Document Boundary
 Important separation  This SDD defines architecture and component interactions. It does not finalize ERDs, table/column definitions, indexes, Prisma models, SQL migrations, endpoint inventories, request/response contracts or per-endpoint validation. Those belong in the separate Database Design and API Design documents.
@@ -393,7 +394,7 @@ Google Cloud Storage holds documents and attachments; PostgreSQL holds metadata 
 - Failed/abandoned attempts remain pending and can be retried with unique attempt/order references.
 - Refunds are initiated by authorized school staff, audited and reconciled.
 - Authorized accountants can record offline cash, cheque and bank-transfer payments with reference details and receipts.
-- Gateway charge policy is pending school confirmation; proposed design keeps fee handling configurable.
+- Demo gateway fees are not passed to families; use Razorpay Test Mode and the demo payment/refund rules in API Design v1.4. Obtain school/provider approval for live settlement and fee policy before production.
 
 ### 9.4. Notification Integrations
 
@@ -491,10 +492,10 @@ Provisional detail  Exact ICSE grading rules, developmental grading for younger 
 
 ### 10.7. Profile Changes, Staff Leave, Student Lifecycle and Reporting
 - A guardian submits a profile-change request for a linked student. The request is stored as pending; authorized staff approve or reject it. Approval applies allow-listed fields atomically, while rejection leaves the profile unchanged. Both decisions are audited.
-- A staff member submits a leave request with type, dates and reason. An authorized administrator or Principal approves/rejects it; approved leave is reflected in staff attendance under the school-approved mapping. Leave balance calculation is outside V1.
+- A staff member submits a full-day leave request with type, dates and reason. For the demo, use CASUAL, SICK, EARNED or UNPAID; the Principal approves, and approved working days are reflected as LEAVE in staff attendance. Leave balance calculation and partial-day leave are outside the demo.
 - Individual or bulk promotion/retention creates a new academic-year enrollment and an append-only lifecycle event while retaining prior records. Withdrawal/transfer-out captures effective date and reason, updates operational status, and preserves historical academic and financial data.
 - Dashboard and report queries enforce role and record scope. PDF/Excel export jobs run asynchronously, write private files, and reauthorize every download. Sensitive exports are audited.
-- Leave types, approval hierarchy, attendance mapping, capacity reservation rules and report layouts remain configurable until confirmed by the school.
+- Demo defaults are: no seat reservation for approved-but-not-enrolled applicants; sample grading bands; standard PDF/XLSX report layout; Asia/Kolkata school date boundaries. Use API Design v1.4 for exact behavior. Confirm school policy before production.
 
 ## 11. Background Processing and Reliability Patterns
 
@@ -786,16 +787,16 @@ The following register consolidates the decisions explicitly discussed and appro
 | Item | Status | Required action / owner |
 | --- | --- | --- |
 | Redis | Mandatory pre-production checkpoint | Measure cache/rate-limit needs after demo; size and cost only after workload evidence. Engineering. |
-| Payment gateway fee policy | Provisional / pending school | Confirm who bears gateway charges and how fees are displayed. Product + school. |
-| Examination grading | Provisional | Obtain school-specific ICSE and younger-class grading rules, formulas and report-card samples. Academic team. |
-| SMS provider | Pending | Select provider, sender ID/template/consent and delivery receipt support. Product/engineering. |
-| Staff Firebase configuration | Partially decided | Finalize invitation, email verification, password policy, MFA and account recovery. Engineering/security. |
+| Payment gateway fee policy | Demo decided; production approval required | Demo does not pass gateway charges to families. Confirm live settlement and gateway fee policy. Product + school. |
+| Examination grading | Demo sample only; production approval required | Obtain school-specific ICSE and younger-class grading rules, formulas and report-card samples. Academic team. |
+| SMS provider | Mock in demo; production selection pending | Select provider, sender ID/template/consent and delivery receipt support. Product/engineering. |
+| Staff Firebase configuration | Demo baseline specified; production security review required | Demo uses Firebase email/password for staff and MFA for Super Admin. Review invitation, verification, password, recovery and MFA policies for production. Engineering/security. |
 | Cloud SQL pooling | Implementation detail pending | Validate Prisma driver/connector, pool sizing and Cloud Run concurrency. Backend/DevOps. |
 | Backup retention/PITR cost | Pending validation | Select exact backup retention, PITR window, region and restore test plan. DevOps. |
 | Production sizing | After load test | Set Cloud Run min/max instances, concurrency, Cloud SQL tier and quotas. DevOps. |
 | Admission forms / exports | Awaiting school | Collect current forms, sample documents, source exports and mapping approval. School/product. |
 | Legal/data agreements | Pending | Document data ownership, IP, confidentiality, support, pricing, UAT and termination/decline-to-launch terms. Business/legal. |
-| Data retention and privacy | Pending confirmation | Confirm legal retention, consent, deletion and access procedures for minors' data. School/legal. |
+| Data retention and privacy | Demo cleanup set; production approval pending | Clear demo data/files within 30 days after demo; confirm legal retention, consent, deletion and access procedures for minors' data. School/legal. |
 | Email / WhatsApp | Future/P1-P2 | Select providers only when prioritized; retain adapter architecture. |
 
 ### 20.1. Mandatory Redis Checkpoint
@@ -811,16 +812,16 @@ Do not forget before production  Redis is intentionally absent from the demo. Be
 | Cloud Run autoscaling overwhelms DB connections | Pool limits, concurrency tuning, load tests and Cloud SQL monitoring. |
 | Unauthorized access to child data | Backend record-level authorization tests, audit and security review. |
 | Notification provider outage | Queue, retry, delivery status and operational replay. |
-| Unclear school-specific grading/fee policies | Keep configuration flexible; do not hard-code assumptions before school confirmation. |
+| School grading/fee policies differ from demo assumptions | Treat API v1.4 values as synthetic-data demo defaults; confirm production policy before enabling live records or charges. |
 | Architecture scope creep | Maintain P0/P1/P2 prioritization and ADR change control. |
 
 ## Appendix A – Companion design documents
 
 | Companion document | Contents intentionally not specified here |
 | --- | --- |
-| Database Design Document v1.2 | Detailed entities, tables, columns, relationships, constraints, indexes, data lifecycle and transaction rules. |
+| Database Design Document v1.3 | Detailed entities, tables, columns, relationships, constraints, indexes, data lifecycle and transaction rules. |
 | ER Diagrams v1.2 | Logical Mermaid ERDs derived from the DDD. |
-| API Design Document v1.1 | Endpoint inventory, request/response contracts, authorization, validation, errors and integrations. |
+| API Design Document v1.4 | Endpoint inventory, request/response contracts, authorization, validation, errors and integrations. |
 
 ## Appendix B – Glossary
 
@@ -846,7 +847,7 @@ This document is the system architecture baseline for implementation. The compan
 | Consolidated architecture review | Approved by user |
 | System Design / Database Design / API Design separation | Confirmed |
 | Redis production checkpoint | Mandatory |
-| Implementation baseline | SDD v1.2, DDD v1.2, ER Diagrams v1.2 and API Design v1.1 |
+| Implementation baseline | SDD v1.3, DDD v1.3, ER Diagrams v1.2 and API Design v1.4 |
 
 
 

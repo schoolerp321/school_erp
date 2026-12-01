@@ -1,0 +1,487 @@
+openapi: 3.1.0
+info:
+  title: School ERP Admissions API
+  version: 1.0.0
+  description: >-
+    First admissions slice for the synthetic-data demo. Includes public online
+    submission, authorized offline entry, application search/detail, and staff
+    review decisions. Applicant status lookup, document uploads, payments, and
+    student conversion are explicitly outside this slice.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Local API
+tags:
+  - name: Admissions
+security:
+  - firebaseBearer: []
+paths:
+  /public/admission-options:
+    get:
+      tags: [Admissions]
+      operationId: getPublicAdmissionOptions
+      summary: Get the current academic year and open class choices
+      security: []
+      responses:
+        '200':
+          description: Current intake options
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdmissionOptionsEnvelope'
+        '404':
+          $ref: '#/components/responses/Error'
+  /public/admission-applications:
+    post:
+      tags: [Admissions]
+      operationId: submitOnlineAdmissionApplication
+      summary: Submit an online application
+      description: >-
+        Public submission is restricted to five requests per client IP per hour by a single-process demo limiter.
+        The server assigns the current academic year, status, and application
+        number. Only a confirmation is returned. The demo does not expose public
+        draft resume or status lookup.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApplication'
+      responses:
+        '201':
+          description: Application submitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionEnvelope'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          description: Per-IP submission limit exceeded
+          headers:
+            Retry-After:
+              schema: { type: integer, minimum: 1 }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /admission-applications:
+    post:
+      tags: [Admissions]
+      operationId: createOfflineAdmissionApplication
+      summary: Create an offline application on behalf of a walk-in applicant
+      description: Requires `admissions.create`. The server fixes applicationMode to OFFLINE.
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApplication'
+      responses:
+        '201':
+          description: Offline application submitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationEnvelope'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+    get:
+      tags: [Admissions]
+      operationId: listAdmissionApplications
+      summary: Search and filter applications
+      description: Requires `admissions.read`; results are school-wide and paginated.
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ApplicationStatus' }
+        - name: applicationMode
+          in: query
+          schema: { type: string, enum: [ONLINE, OFFLINE] }
+        - name: applyingForClassId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: search
+          in: query
+          schema: { type: string, maxLength: 120 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Filtered applications
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationListEnvelope'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /admission-applications/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+      - $ref: '#/components/parameters/XRequestId'
+    get:
+      tags: [Admissions]
+      operationId: getAdmissionApplication
+      summary: Get an application detail
+      description: Requires `admissions.read`.
+      responses:
+        '200':
+          description: Application detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationEnvelope'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /admission-applications/summary:
+    get:
+      tags: [Admissions]
+      operationId: getAdmissionApplicationStatusSummary
+      summary: Count applications grouped by status
+      description: Requires `admissions.read`; returns aggregate counts without applicant fields.
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: Status counts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: { type: integer, minimum: 0 }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /admission-applications/{id}/review:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+      - $ref: '#/components/parameters/XRequestId'
+    post:
+      tags: [Admissions]
+      operationId: startAdmissionReview
+      summary: Move a submitted application into review
+      description: Requires `admissions.review`; only SUBMITTED may transition.
+      responses:
+        '200':
+          description: Application moved to UNDER_REVIEW
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationEnvelope'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /admission-applications/{id}/request-correction:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+      - $ref: '#/components/parameters/XRequestId'
+    post:
+      tags: [Admissions]
+      operationId: requestAdmissionCorrection
+      summary: Request applicant corrections
+      description: Requires `admissions.review`; only UNDER_REVIEW may transition.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [note]
+              properties:
+                note: { type: string, minLength: 3, maxLength: 2000 }
+      responses:
+        '200':
+          description: Application moved to CORRECTION_REQUIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationEnvelope'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /admission-applications/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+      - $ref: '#/components/parameters/XRequestId'
+    post:
+      tags: [Admissions]
+      operationId: approveAdmissionApplication
+      summary: Approve an application
+      description: Requires `admissions.approve`; only UNDER_REVIEW may transition.
+      responses:
+        '200':
+          description: Application moved to APPROVED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationEnvelope'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /admission-applications/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+      - $ref: '#/components/parameters/XRequestId'
+    post:
+      tags: [Admissions]
+      operationId: rejectAdmissionApplication
+      summary: Reject an application
+      description: Requires `admissions.decide`; only UNDER_REVIEW may transition.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 1000 }
+      responses:
+        '200':
+          description: Application moved to REJECTED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationEnvelope'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /admission-applications/{id}/waitlist:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+      - $ref: '#/components/parameters/XRequestId'
+    post:
+      tags: [Admissions]
+      operationId: waitlistAdmissionApplication
+      summary: Move an application to the manual waitlist
+      description: Requires `admissions.decide`; only UNDER_REVIEW may transition.
+      responses:
+        '200':
+          description: Application moved to WAITLISTED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationEnvelope'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    firebaseBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: Firebase ID Token
+  parameters:
+    ApplicationId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    XRequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      schema: { type: string, format: uuid, maxLength: 36 }
+  schemas:
+    ApplicationStatus:
+      type: string
+      enum: [DRAFT, SUBMITTED, UNDER_REVIEW, CORRECTION_REQUIRED, APPROVED, REJECTED, WAITLISTED, WITHDRAWN, CONVERTED]
+    CreateApplication:
+      type: object
+      additionalProperties: false
+      required: [studentFirstName, studentLastName, dateOfBirth, gender, applyingForClassId, guardianName, guardianRelation, guardianPhone, address]
+      properties:
+        studentFirstName: { type: string, minLength: 1, maxLength: 80 }
+        studentLastName: { type: string, minLength: 1, maxLength: 80 }
+        dateOfBirth: { type: string, format: date }
+        gender: { type: string, enum: [male, female, other] }
+        applyingForClassId: { type: string, format: uuid }
+        guardianName: { type: string, minLength: 1, maxLength: 160 }
+        guardianRelation: { type: string, enum: [father, mother, guardian] }
+        guardianPhone: { type: string, pattern: '^(?=(?:\\D*\\d){10,15}\\D*$)\\+?[0-9 ()-]{7,32}$' }
+        guardianEmail: { type: [string, 'null'], format: email, maxLength: 320 }
+        address: { type: string, minLength: 5, maxLength: 2000 }
+    AdmissionOptions:
+      type: object
+      additionalProperties: false
+      required: [academicYear, classes]
+      properties:
+        academicYear:
+          type: object
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        classes:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+    Application:
+      type: object
+      additionalProperties: false
+      required: [id, applicationNumber, applicationMode, status, academicYearId, applyingForClassId, applyingForClassName, studentFirstName, studentLastName, dateOfBirth, gender, guardianName, guardianRelation, guardianPhone, guardianEmail, address, correctionNote, rejectionReason, submittedAt, reviewedAt, reviewedByName, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        applicationNumber: { type: string }
+        applicationMode: { type: string, enum: [ONLINE, OFFLINE] }
+        status: { $ref: '#/components/schemas/ApplicationStatus' }
+        academicYearId: { type: string, format: uuid }
+        applyingForClassId: { type: string, format: uuid }
+        applyingForClassName: { type: string }
+        studentFirstName: { type: string }
+        studentLastName: { type: string }
+        dateOfBirth: { type: string, format: date }
+        gender: { type: string, enum: [male, female, other] }
+        guardianName: { type: string }
+        guardianRelation: { type: string }
+        guardianPhone: { type: string }
+        guardianEmail: { type: [string, 'null'], format: email }
+        address: { type: string }
+        correctionNote: { type: [string, 'null'] }
+        rejectionReason: { type: [string, 'null'] }
+        submittedAt: { type: string, format: date-time }
+        reviewedAt: { type: [string, 'null'], format: date-time }
+        reviewedByName: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Pagination:
+      type: object
+      required: [page, pageSize, totalItems, totalPages]
+      properties:
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        totalItems: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+    Meta:
+      type: object
+      required: [requestId, timestamp]
+      properties:
+        requestId: { type: string, format: uuid }
+        timestamp: { type: string, format: date-time }
+        pagination: { $ref: '#/components/schemas/Pagination' }
+    AdmissionOptionsEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/AdmissionOptions' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    SubmissionReceipt:
+      type: object
+      additionalProperties: false
+      required: [applicationNumber, status]
+      properties:
+        applicationNumber: { type: string }
+        status: { type: string, const: SUBMITTED }
+    SubmissionEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/SubmissionReceipt' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    ApplicationEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/Application' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    ApplicationListEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Application' }
+        meta: { $ref: '#/components/schemas/Meta' }
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details, requestId]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                required: [field, issue]
+                properties:
+                  field: { type: string }
+                  issue: { type: string }
+            requestId: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Request failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
