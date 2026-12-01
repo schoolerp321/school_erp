@@ -8,7 +8,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import { useAuth } from '@/modules/auth/AuthContext'
 import { useSessionTimeout } from '@/modules/auth/useSessionTimeout'
 import { usePermission } from '@/shared/rbac/usePermission'
-import { isMockMode } from '@/shared/lib/firebase'
+import { isFirebaseEnabled, isMockMode } from '@/shared/lib/firebase'
 import { ROLES, ROLE_LABELS, type Role } from '@/shared/types/roles'
 import { NAV_ITEMS } from './navItems'
 
@@ -54,7 +54,7 @@ export function AppLayout() {
           </List>
         ))}
       </Box>
-      {isMockMode && user && (
+      {isMockMode && !isFirebaseEnabled && user && (
         <Stack spacing={0.75} sx={{ p: 2, borderTop: 1, borderColor: 'divider' }}>
           <Typography variant="caption" color="text.secondary" id="preview-role-label">Demo role</Typography>
           <Select size="small" value={user.role} labelId="preview-role-label" onChange={(event) => setMockRole(event.target.value as Role)}>

@@ -11,7 +11,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import { listClasses } from '@/modules/academics/api'
+import { getAdmissionOptions } from './api'
 import { localDateKey } from '@/shared/lib/dates'
 import type { ApplicationSource } from './types'
 
@@ -25,7 +25,7 @@ const applicationSchema = z.object({
   guardianRelation: z.string().trim().min(1, 'Relation is required'),
   guardianPhone: z.string().trim().refine((phone) => /^(?:\+91)?[\d ()-]+$/.test(phone) && [10, 12].includes(phone.replace(/\D/g, '').length) && (phone.replace(/\D/g, '').length === 10 || phone.replace(/\D/g, '').startsWith('91')), 'Enter a valid Indian phone number'),
   guardianEmail: z.string().trim().email('Enter a valid email'),
-  address: z.string().trim().min(1, 'Address is required'),
+  address: z.string().trim().min(5, 'Enter a complete address'),
   source: z.enum(['online', 'offline']),
 })
 export type ApplicationFormValues = z.infer<typeof applicationSchema>
@@ -49,7 +49,8 @@ export function ApplicationForm({
   extraActions,
   defaultValues,
 }: Props) {
-  const { data: classes = [], isLoading, isError, refetch } = useQuery({ queryKey: ['classes-all'], queryFn: () => listClasses() })
+  const { data: options, isLoading, isError, refetch } = useQuery({ queryKey: ['admission-options'], queryFn: getAdmissionOptions })
+  const classes = options?.classes ?? []
 
   const {
     register,
