@@ -1,6 +1,6 @@
 export type Assignment = { id: string; grade: string; section: string; subject: string };
 export type Student = { id: string; name: string; roll: number };
-export type Profile = { id: string; name: string; email: string; school: string; department: string };
+export type Profile = { id: string; name: string; email: string; school: string; department: string; roles?: string[]; permissions?: string[] };
 export type Session = { token: string; teacher: Profile };
 export type Lesson = { id: string; assignmentId: string; weekday: number; time: string; room: string };
 export type Notice = { id: string; title: string; body: string; date: string; kind: 'Announcement' | 'Event' };

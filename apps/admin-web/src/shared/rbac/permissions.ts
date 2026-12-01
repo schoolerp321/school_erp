@@ -90,3 +90,32 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   parent: ['dashboard:read'],
   staff: ['dashboard:read'],
 }
+
+const API_MODULES: Record<string, Module> = {
+  dashboard: 'dashboard', admissions: 'admissions', students: 'students', guardians: 'students',
+  staff: 'staff', academic: 'academics', teaching: 'academics', attendance: 'attendance',
+  'staff-attendance': 'attendance', 'staff-leave': 'attendance', exams: 'examinations', marks: 'examinations',
+  timetable: 'timetable', calendar: 'calendar', fees: 'fees', payments: 'fees', refunds: 'fees',
+  announcements: 'notifications', reports: 'reports', exports: 'reports', roles: 'settings', users: 'settings',
+  imports: 'settings', files: 'students',
+}
+
+export function frontendPermissionsFromApi(codes: string[]): Permission[] {
+  const permissions = new Set<Permission>()
+  for (const code of codes) {
+    const [apiModule, ...actionParts] = code.split('.')
+    const action = actionParts.join('.')
+    const module = API_MODULES[apiModule]
+    if (!module) continue
+    if (action === 'read' || action.endsWith('.read')) permissions.add(`${module}:read`)
+    else permissions.add(`${module}:write`)
+    if (code === 'students.health.read') permissions.add('students:health')
+    if (code === 'students.emergency.read') permissions.add('students:directory')
+    if (apiModule === 'guardians') permissions.add('students:guardians')
+    if (apiModule === 'files') permissions.add('students:documents')
+    if (apiModule === 'staff-attendance') permissions.add('attendance:staff')
+    if (apiModule === 'staff-leave') permissions.add('attendance:leave')
+    if (code === 'refunds.approve') permissions.add('fees:approve_refunds')
+  }
+  return [...permissions]
+}

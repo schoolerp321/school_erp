@@ -14,7 +14,7 @@ import {
 } from '@mui/material'
 import SchoolOutlined from '@mui/icons-material/SchoolOutlined'
 import { useAuth } from './AuthContext'
-import { isMockMode } from '@/shared/lib/firebase'
+import { isFirebaseEnabled, isMockMode } from '@/shared/lib/firebase'
 
 const schema = z.object({
   email: z.string().email('Enter a valid email'),
@@ -53,7 +53,7 @@ export function LoginPage() {
           <Typography variant="h5" component="h1" gutterBottom>
             School ERP admin portal
           </Typography>
-          {isMockMode && (
+          {isMockMode && !isFirebaseEnabled && (
             <Alert severity="info" sx={{ mb: 2 }}>
               Explore the portal with sample school data.
             </Alert>
@@ -63,7 +63,7 @@ export function LoginPage() {
               {error}
             </Alert>
           )}
-          {isMockMode ? (
+          {!isFirebaseEnabled ? (
             <Button fullWidth variant="contained" disabled={loading} onClick={() => void onSubmit({ email: '', password: '' })}>
               Open demo workspace
             </Button>

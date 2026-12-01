@@ -28,4 +28,6 @@ export interface AuthUser {
   email: string | null
   displayName: string | null
   role: Role
+  roles: Role[]
+  permissions: string[]
 }

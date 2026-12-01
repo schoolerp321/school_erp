@@ -9,12 +9,14 @@ const firebaseConfig = {
 }
 
 export const isMockMode = import.meta.env.VITE_USE_MOCK === 'true'
+export const isAdmissionsMockMode = isMockMode && import.meta.env.VITE_ADMISSIONS_USE_MOCK !== 'false'
+export const isFirebaseEnabled = !isMockMode || !isAdmissionsMockMode
 
 let app: FirebaseApp | null = null
 let auth: Auth | null = null
 
-// In mock mode we skip Firebase init entirely so the app runs without config.
-if (!isMockMode) {
+// Firebase is initialized for the Admissions real-slice override even while other modules stay mocked.
+if (isFirebaseEnabled) {
   app = initializeApp(firebaseConfig)
   auth = getAuth(app)
 }

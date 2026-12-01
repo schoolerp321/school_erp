@@ -1,5 +1,5 @@
 import { apiClient, mockDelay } from '@/shared/api/client'
-import { isMockMode } from '@/shared/lib/firebase'
+import { isAdmissionsMockMode as isMockMode } from '@/shared/lib/firebase'
 import type {
   AdmissionApplication,
   ApplicationInput,
@@ -92,9 +92,109 @@ export interface ApplicationQuery {
   source?: 'online' | 'offline'
   classId?: string
   search?: string
+  page?: number
+  pageSize?: number
 }
 
-export async function listApplications(query?: ApplicationQuery): Promise<AdmissionApplication[]> {
+export interface AdmissionApplicationPage {
+  items: AdmissionApplication[]
+  page: number
+  pageSize: number
+  totalItems: number
+  totalPages: number
+}
+
+type ApiApplication = {
+  id: string
+  applicationNumber: string
+  applicationMode: 'ONLINE' | 'OFFLINE'
+  status: 'DRAFT' | 'SUBMITTED' | 'UNDER_REVIEW' | 'CORRECTION_REQUIRED' | 'APPROVED' | 'REJECTED' | 'WAITLISTED' | 'WITHDRAWN' | 'CONVERTED'
+  applyingForClassId: string
+  applyingForClassName: string
+  studentFirstName: string
+  studentLastName: string
+  dateOfBirth: string
+  gender: 'male' | 'female' | 'other'
+  guardianName: string
+  guardianRelation: string
+  guardianPhone: string
+  guardianEmail: string | null
+  address: string
+  correctionNote: string | null
+  rejectionReason: string | null
+  submittedAt: string
+  reviewedAt: string | null
+  reviewedByName: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+const statusFromApi: Record<ApiApplication['status'], ApplicationStatus> = {
+  DRAFT: 'draft', SUBMITTED: 'submitted', UNDER_REVIEW: 'under_review',
+  CORRECTION_REQUIRED: 'correction_requested', APPROVED: 'approved',
+  REJECTED: 'rejected', WAITLISTED: 'waitlisted', WITHDRAWN: 'withdrawn', CONVERTED: 'enrolled',
+}
+
+function fromApiApplication(row: ApiApplication): AdmissionApplication {
+  return {
+    id: row.id,
+    applicationNumber: row.applicationNumber,
+    status: statusFromApi[row.status],
+    source: row.applicationMode === 'ONLINE' ? 'online' : 'offline',
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    studentFirstName: row.studentFirstName,
+    studentLastName: row.studentLastName,
+    dateOfBirth: row.dateOfBirth,
+    gender: row.gender,
+    applyingForClassId: row.applyingForClassId,
+    applyingForClassName: row.applyingForClassName,
+    guardianName: row.guardianName,
+    guardianRelation: row.guardianRelation,
+    guardianPhone: row.guardianPhone,
+    guardianEmail: row.guardianEmail ?? '',
+    address: row.address,
+    documents: [],
+    rejectionReason: row.rejectionReason,
+    correctionNote: row.correctionNote,
+    reviewedBy: row.reviewedByName,
+    admissionFeeAmount: 0,
+    paymentStatus: 'not_applicable',
+    paidAt: null,
+    enrolledStudentId: null,
+  }
+}
+
+const toApiStatus = (status?: ApplicationStatus) => ({
+  draft: 'DRAFT', submitted: 'SUBMITTED', under_review: 'UNDER_REVIEW',
+  correction_requested: 'CORRECTION_REQUIRED', approved: 'APPROVED', rejected: 'REJECTED',
+  payment_pending: 'APPROVED', waitlisted: 'WAITLISTED', withdrawn: 'WITHDRAWN', enrolled: 'CONVERTED',
+} as const)[status ?? 'submitted']
+
+export async function getAdmissionOptions(): Promise<{ academicYear: { id: string; name: string }; classes: Array<{ id: string; name: string }> }> {
+  if (isMockMode) {
+    const [years, classes] = await Promise.all([listAcademicYears(), listClasses()])
+    const year = years.find((item) => item.isActive)
+    if (!year) throw new Error('No current academic year is configured.')
+    return mockDelay({ academicYear: { id: year.id, name: year.name }, classes: classes.map(({ id, name }) => ({ id, name })) })
+  }
+  return (await apiClient.get('/public/admission-options')).data
+}
+
+export async function getApplicationSummary(): Promise<Partial<Record<ApplicationStatus, number>>> {
+  if (isMockMode) {
+    return mockDelay(applications.reduce<Partial<Record<ApplicationStatus, number>>>((counts, item) => {
+      counts[item.status] = (counts[item.status] ?? 0) + 1
+      return counts
+    }, {}))
+  }
+  const { data } = await apiClient.get<Record<ApiApplication['status'], number>>('/admission-applications/summary')
+  return Object.fromEntries(Object.entries(data).map(([status, count]) => [
+    statusFromApi[status as ApiApplication['status']], count,
+  ]))
+}
+
+export async function listApplicationsPage(query: ApplicationQuery = {}): Promise<AdmissionApplicationPage> {
   if (isMockMode) {
     let list = applications
     if (query?.status) list = list.filter((a) => a.status === query.status)
@@ -106,10 +206,45 @@ export async function listApplications(query?: ApplicationQuery): Promise<Admiss
         `${a.id} ${a.studentFirstName} ${a.studentLastName} ${a.guardianName}`.toLowerCase().includes(q),
       )
     }
-    return mockDelay(structuredClone(list))
+    const page = query.page ?? 1
+    const pageSize = query.pageSize ?? 20
+    const totalItems = list.length
+    return mockDelay({
+      items: structuredClone(list.slice((page - 1) * pageSize, page * pageSize)),
+      page,
+      pageSize,
+      totalItems,
+      totalPages: Math.ceil(totalItems / pageSize),
+    })
   }
-  const { data } = await apiClient.get<AdmissionApplication[]>('/admissions', { params: query })
-  return data
+  const params = {
+    status: query?.status ? toApiStatus(query.status) : undefined,
+    applicationMode: query?.source?.toUpperCase(),
+    applyingForClassId: query?.classId,
+    search: query?.search,
+    page: query?.page ?? 1,
+    pageSize: query?.pageSize ?? 100,
+  }
+  const response = await apiClient.get<ApiApplication[]>('/admission-applications', { params })
+  const pagination = response.apiMeta?.pagination
+  return {
+    items: response.data.map(fromApiApplication),
+    page: pagination?.page ?? params.page,
+    pageSize: pagination?.pageSize ?? params.pageSize,
+    totalItems: pagination?.totalItems ?? response.data.length,
+    totalPages: pagination?.totalPages ?? 1,
+  }
+}
+
+export async function listApplications(query?: ApplicationQuery): Promise<AdmissionApplication[]> {
+  const firstPage = await listApplicationsPage({ ...query, page: 1, pageSize: 100 })
+  if (firstPage.totalPages <= 1) return firstPage.items
+  const laterPages = await Promise.all(
+    Array.from({ length: firstPage.totalPages - 1 }, (_, index) =>
+      listApplicationsPage({ ...query, page: index + 2, pageSize: 100 }),
+    ),
+  )
+  return [...firstPage.items, ...laterPages.flatMap((page) => page.items)]
 }
 
 export async function getApplication(id: string): Promise<AdmissionApplication> {
@@ -118,8 +253,8 @@ export async function getApplication(id: string): Promise<AdmissionApplication> 
     if (!a) throw new Error('Application not found')
     return mockDelay(structuredClone(a))
   }
-  const { data } = await apiClient.get<AdmissionApplication>(`/admissions/${id}`)
-  return data
+  const { data } = await apiClient.get<ApiApplication>(`/admission-applications/${id}`)
+  return fromApiApplication(data)
 }
 
 const normalizePhone = (phone: string) => phone.replace(/\D/g, '').slice(-10)
@@ -139,7 +274,7 @@ export function isDuplicate(application: AdmissionApplication, all: AdmissionApp
 // Public (unauthenticated) endpoints
 // ---------------------------------------------------------------------------
 
-export async function createApplication(input: ApplicationInput): Promise<AdmissionApplication> {
+export async function createApplication(input: ApplicationInput): Promise<AdmissionApplication | { applicationNumber: string; status: ApplicationStatus }> {
   if (isMockMode) {
     const a: AdmissionApplication = {
       ...input,
@@ -156,11 +291,28 @@ export async function createApplication(input: ApplicationInput): Promise<Admiss
       paidAt: null,
       enrolledStudentId: null,
     }
+    a.applicationNumber = a.id
     applications.push(a)
     return mockDelay(structuredClone(a), 800)
   }
-  const { data } = await apiClient.post<AdmissionApplication>('/public/admissions', input)
-  return data
+  const payload = {
+    studentFirstName: input.studentFirstName,
+    studentLastName: input.studentLastName,
+    dateOfBirth: input.dateOfBirth,
+    gender: input.gender,
+    applyingForClassId: input.applyingForClassId,
+    guardianName: input.guardianName,
+    guardianRelation: input.guardianRelation,
+    guardianPhone: input.guardianPhone,
+    guardianEmail: input.guardianEmail || undefined,
+    address: input.address,
+  }
+  if (input.source === 'online') {
+    const { data } = await apiClient.post<{ applicationNumber: string; status: 'SUBMITTED' }>('/public/admission-applications', payload)
+    return { applicationNumber: data.applicationNumber, status: 'submitted' }
+  }
+  const { data } = await apiClient.post<ApiApplication>('/admission-applications', payload)
+  return fromApiApplication(data)
 }
 
 // Status tracking for parents by application ID + guardian phone.
@@ -182,8 +334,9 @@ export async function trackApplication(
       paymentStatus: a.paymentStatus,
     })
   }
-  const { data } = await apiClient.get(`/public/admissions/${encodeURIComponent(id.trim())}/status`, { params: { phone } })
-  return data
+  void id
+  void phone
+  throw new Error('Public application status lookup is disabled for the demo.')
 }
 
 const enrolling = new Set<string>()
@@ -276,8 +429,8 @@ export async function startReview(id: string): Promise<AdmissionApplication> {
     if (a.status !== 'submitted') throw new Error('Only submitted applications can start review.')
     a.status = 'under_review'
   })
-  const { data } = await apiClient.post<AdmissionApplication>(`/admissions/${id}/review`)
-  return data
+  const { data } = await apiClient.post<ApiApplication>(`/admission-applications/${id}/review`)
+  return fromApiApplication(data)
 }
 
 export async function approveApplication(id: string, reviewedBy: string): Promise<AdmissionApplication> {
@@ -291,8 +444,8 @@ export async function approveApplication(id: string, reviewedBy: string): Promis
       logAudit('admission.approve', id, 'Application approved; admission fee payment opened', reviewedBy)
     })
   }
-  const { data } = await apiClient.post<AdmissionApplication>(`/admissions/${id}/approve`)
-  return data
+  const { data } = await apiClient.post<ApiApplication>(`/admission-applications/${id}/approve`)
+  return fromApiApplication(data)
 }
 
 export async function rejectApplication(id: string, reason: string, reviewedBy: string): Promise<AdmissionApplication> {
@@ -304,8 +457,8 @@ export async function rejectApplication(id: string, reason: string, reviewedBy: 
       a.reviewedBy = reviewedBy
     })
   }
-  const { data } = await apiClient.post<AdmissionApplication>(`/admissions/${id}/reject`, { reason })
-  return data
+  const { data } = await apiClient.post<ApiApplication>(`/admission-applications/${id}/reject`, { reason })
+  return fromApiApplication(data)
 }
 
 export async function waitlistApplication(id: string, reviewedBy: string): Promise<AdmissionApplication> {
@@ -316,8 +469,8 @@ export async function waitlistApplication(id: string, reviewedBy: string): Promi
       a.reviewedBy = reviewedBy
     })
   }
-  const { data } = await apiClient.post<AdmissionApplication>(`/admissions/${id}/waitlist`)
-  return data
+  const { data } = await apiClient.post<ApiApplication>(`/admission-applications/${id}/waitlist`)
+  return fromApiApplication(data)
 }
 
 export async function requestCorrections(id: string, note: string, reviewedBy: string): Promise<AdmissionApplication> {
@@ -329,8 +482,8 @@ export async function requestCorrections(id: string, note: string, reviewedBy: s
       a.reviewedBy = reviewedBy
     })
   }
-  const { data } = await apiClient.post<AdmissionApplication>(`/admissions/${id}/request-corrections`, { note })
-  return data
+  const { data } = await apiClient.post<ApiApplication>(`/admission-applications/${id}/request-correction`, { note })
+  return fromApiApplication(data)
 }
 
 export async function verifyDocument(appId: string, docId: string, verified: boolean): Promise<AdmissionApplication> {
@@ -341,6 +494,8 @@ export async function verifyDocument(appId: string, docId: string, verified: boo
       )
     })
   }
-  const { data } = await apiClient.patch<AdmissionApplication>(`/admissions/${appId}/documents/${docId}`, { verified })
-  return data
+  void appId
+  void docId
+  void verified
+  throw new Error('Document review is not part of the first admissions slice.')
 }

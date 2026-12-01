@@ -1,7 +1,7 @@
 SCHOOL MANAGEMENT ERP
 
 # API Design Document
-Version 1.1  |  Contract aligned to SDD v1.2 and DDD v1.2
+Version 1.4  |  Demo baseline aligned to SDD v1.3 and DDD v1.3
 
 | Document item | Value |
 | --- | --- |
@@ -14,10 +14,10 @@ Version 1.1  |  Contract aligned to SDD v1.2 and DDD v1.2
 | File storage | Private Google Cloud Storage; short-lived signed URLs |
 | Payments | Razorpay; verified webhooks are payment authority |
 | Environments | DEV, UAT/DEMO, PROD |
-| Status | Proposed API contract; open decisions are explicitly identified |
+| Status | Demo API baseline for synthetic data; production policies require review before real data or live services |
 
 Document purpose and precedence
-This document defines the HTTP API contract consumed by the Admin web application, Parent mobile application and Teacher mobile application. It is intended to be used with the System Design Document (SDD) v1.2 and Database Design Document (DDD) v1.2.
+This document defines the HTTP API contract consumed by the Admin web application, Parent mobile application and Teacher mobile application. It is intended to be used with the System Design Document (SDD) v1.3 and Database Design Document (DDD) v1.3.
 - SDD defines system architecture, module ownership and end-to-end system workflows.
 - DDD defines persistent tables, relationships, constraints and transaction boundaries.
 - This document defines routes, request/response contracts, authorization, validation, status codes and integration behavior.
@@ -28,6 +28,9 @@ Revision history
 | --- | --- |
 | 1.0 | Initial API contract covering common conventions and all V1 business modules. |
 | 1.1 | Added profile-change, staff-leave, lifecycle, admission-capacity, dashboard, report and export contracts; aligned traceability to DDD v1.2. |
+| 1.2 | Added shared scalar/naming conventions, Firebase-only client sign-in flow, `GET /me` authorization summary, and consistent paise/currency/status examples. |
+| 1.3 | Reconciled API open decisions against the PRD, SDD and DDD; closed source-backed choices and retained school/provider/legal decisions as open. |
+| 1.4 | Set concrete single-school demo defaults for role grants, public intake, notifications, payments, files, attendance, reports, rate limits and retention. |
 
 ## 1. Scope and API principles
 - REST over HTTPS; JSON request and response bodies except binary upload/download through signed URLs.
@@ -47,7 +50,7 @@ Revision history
 | Content-Type | application/json; charset=utf-8 |
 | Accept | application/json |
 | Authorization | Bearer <Firebase ID token> for all protected routes |
-| X-Request-Id | Optional client-generated correlation ID; server generates one if absent and echoes it. |
+| X-Request-Id | Optional UUID client correlation ID; server generates one if absent or invalid and echoes it. |
 | Idempotency-Key | Required for payment intent creation and other documented retry-sensitive POST operations. |
 | If-Match | Optional ETag/version precondition for mutable resources where optimistic concurrency is enabled. |
 
@@ -57,6 +60,7 @@ Revision history
 - Backend resolves firebase_uid to users.firebase_uid, loads active account state, roles and permissions, then evaluates route and record-level scope.
 - Unknown Firebase identity is not automatically granted an application role. Account provisioning/invitation must be performed through an authorized workflow.
 - On disabled or revoked user, reject protected API calls even if the client still holds a token.
+- Client sign-in, password recovery and OTP flows are handled by Firebase Authentication. The ERP API does not accept passwords or issue a separate teacher-only login token.
 
 ### 2.2. Role model
 
@@ -69,8 +73,11 @@ Revision history
 | Teacher | Assigned classes/subjects, attendance, marks entry, timetable view, homework and announcements within scope. |
 | Principal | School-wide read/review and explicitly approved publication/approval actions. |
 | Guardian / Parent | Only linked students; view fees, payments, attendance, homework, timetable, announcements and published report cards. |
+| Other Staff | Self-service leave and staff attendance only by default; additional module access requires explicit permission assignment. |
 
 The guardian role is derived through the authenticated user → guardians → student_guardians relationship. A user must never supply an arbitrary student ID and gain access merely because the ID exists.
+
+For the V1 demo seed assignments, use the role-permission matrix in [API_AUTHORIZATION_MATRIX.md](API_AUTHORIZATION_MATRIX.md). The matrix is part of this API contract. Effective route permissions are the union of active role grants; record and field scopes remain mandatory.
 
 ## 3. Common request and response conventions
 
@@ -97,7 +104,7 @@ The guardian role is derived through the authenticated user → guardians → st
     }
   }
 }
-Default pageSize is 20; maximum is 100. Use page and pageSize query parameters. Sort fields must be allow-listed per endpoint. Filters must be explicit; never accept arbitrary SQL field names or Prisma query fragments from clients.
+Default pageSize is 20; maximum is 100. V1 uses offset pagination with page and pageSize query parameters. Sort fields must be allow-listed per endpoint. Filters must be explicit; never accept arbitrary SQL field names or Prisma query fragments from clients. Reconsider cursor pagination only if measured feed volume or query performance warrants a contract change.
 
 ### 3.3. Error envelope
 {
@@ -131,6 +138,14 @@ Default pageSize is 20; maximum is 100. Use page and pageSize query parameters. 
 - Use explicit PATCH semantics: omitted means unchanged; null means clear only for nullable fields.
 - Do not accept client-supplied status changes for protected state machines. Use action endpoints such as /approve, /publish, /convert, /refund.
 
+### 3.5. Scalar, naming and enum conventions
+- JSON property names use `camelCase`; database naming remains the DDD's `snake_case` convention.
+- Path parameters and resource `id` fields use UUID strings unless a route explicitly names a business identifier. Business identifiers (for example, `applicationNumber`, `studentNumber` or `paymentNumber`) are separate read-only fields and are never authorization credentials.
+- `DateOnly` values use `YYYY-MM-DD` and represent a school-calendar date without a timezone. `Timestamp` values use RFC 3339 UTC timestamps ending in `Z`. School-local interpretation uses the configured school timezone; the server stores instants in UTC.
+- Monetary request/response fields use integer minor units: `amountPaise`, `discountPaise`, `allocatedAmountPaise`, and similar fields. Currency uses a three-letter ISO 4217 `currencyCode` (INR by default). Never send or calculate authoritative money as a floating-point rupee value.
+- Status/state values use the exact canonical persisted DDD code (the DDD status examples use uppercase `SCREAMING_SNAKE_CASE`); clients may map them to localized labels or display casing. Do not create a second API-only status vocabulary. Role and permission codes retain their lowercase code format. List the allowed values for each resource in its schema and align them with DDD constraints.
+- A response field is nullable only when its schema says so. In PATCH requests, omitted fields are unchanged; explicit `null` clears a field only when that field is nullable and clearable.
+
 ## 4. Endpoint catalogue
 The catalogue below is the proposed V1 route surface. “Permission” refers to a named backend permission checked in addition to role and record scope. Permission codes should be seeded in the roles/permissions tables and mapped through role_permissions.
 
@@ -138,7 +153,7 @@ The catalogue below is the proposed V1 route surface. “Permission” refers to
 
 | Method + path | Purpose | Permission / scope |
 | --- | --- | --- |
-| GET /me | Current profile, role and permission summary | Authenticated |
+| GET /me | Current profile, assigned roles and effective permission summary | Authenticated |
 | GET /me/children | Guardian linked students | Guardian; own links only |
 | GET /users | List users with filters | users.read |
 | POST /users/invitations | Invite/provision a staff or guardian account | users.manage |
@@ -174,29 +189,32 @@ The catalogue below is the proposed V1 route surface. “Permission” refers to
 | POST /staff-leave-requests/{id}/approve | Approve leave and reflect it in attendance | staff-leave.approve |
 | POST /staff-leave-requests/{id}/reject | Reject leave with reason | staff-leave.approve |
 
-Leave entitlement/balance calculation is excluded from V1. Leave types, approval hierarchy and attendance mapping remain configurable pending school confirmation.
+Leave entitlement/balance calculation is excluded from V1. The demo uses `CASUAL`, `SICK`, `EARNED` and `UNPAID` leave types, full-day requests, and Principal approval (Super Admin may override). Approved weekdays in the configured school calendar are recorded as staff attendance `LEAVE`; partial-day leave and balances are not supported.
 
 ### 4.3. Admissions
 
 | Method + path | Purpose | Permission / scope |
 | --- | --- | --- |
-| POST /admission-applications | Create online application or staff-entered offline application | Public/application intake with abuse controls OR admissions.create |
+| GET /public/admission-options | Current academic year and eligible class choices | Public read-only configuration |
+| POST /public/admission-applications | Submit an online application | Public; five submissions per IP per hour in the demo |
+| POST /admission-applications | Create an offline application for a walk-in applicant | admissions.create |
 | GET /admission-applications | Search/filter applications | admissions.read |
+| GET /admission-applications/summary | Count applications grouped by status without applicant fields | admissions.read |
 | GET /admission-applications/{id} | Application detail and status | admissions.read |
-| PATCH /admission-applications/{id} | Edit draft or requested-correction fields | Applicant ownership or admissions.manage |
-| POST /admission-applications/{id}/documents | Create document upload session | Applicant ownership or admissions.manage |
-| POST /admission-applications/{id}/submit | Submit application for review | Applicant ownership or admissions.submit |
+| POST /admission-applications/{id}/review | Start staff review | admissions.review |
 | POST /admission-applications/{id}/request-correction | Request correction | admissions.review |
 | POST /admission-applications/{id}/approve | Approve application | admissions.approve |
 | POST /admission-applications/{id}/reject | Reject application with reason | admissions.decide |
 | POST /admission-applications/{id}/waitlist | Move to waitlist | admissions.decide |
-| POST /admission-applications/{id}/payment-intent | Create admission payment intent if fee required | Applicant ownership or admissions.payment |
-| POST /admission-applications/{id}/convert | Convert approved/paid application to student | admissions.convert |
 | GET /admission-capacity | Read capacity, occupied seats and availability by academic year/class/section | admissions.capacity.read |
 
-Capacity is an advisory count derived from configured `class_sections.capacity` and active annual enrollments. It warns at capacity; it does not automatically approve, reject or waitlist an application. Whether approved-but-not-enrolled applications reserve seats remains a school policy decision.
+The first implemented slice is specified in [`openapi/admissions.v1.yaml`](openapi/admissions.v1.yaml). It includes intake, search/detail, status summary, and review decisions only. Public online submission is limited to five attempts per IP per hour by a single-process limiter for local/demo use. Draft resume, public status lookup, document upload/review, payment, capacity, and conversion are not implemented by that slice and must not be enabled in the real-service UI until their contracts and dependencies are completed. Production needs a shared rate-limit store and the approved public verification/abuse policy.
+
+Capacity is an advisory count derived from configured `class_sections.capacity` and active annual enrollments. The demo does not reserve seats for approved-but-not-enrolled applications and does not automatically approve, reject or waitlist an application; Admission Staff use the manual waitlist action.
 
 Offline admissions use the same application resource and lifecycle. Admission Staff create the record on behalf of the applicant and set `application_mode` to `OFFLINE`; online applications use `ONLINE`. Do not create a second admission business process.
+
+Demo public intake is limited to application submission. The public client receives an application number and confirmation only; public status lookup and draft resume are disabled until an authenticated applicant-ownership flow is implemented. Apply the Section 10 per-IP submission limit. Use synthetic applicant data only.
 
 ### 4.4. Students, guardians and enrollment
 
@@ -356,7 +374,7 @@ V1 intentionally excludes homework submission endpoints. Parent and student clie
 | GET /exports/{id} | Read export status and summary | exports.read; requester or authorized administrator |
 | GET /exports/{id}/download-url | Issue short-lived download URL for completed export | exports.read; requester or authorized administrator |
 
-The dashboard summary covers total students, teachers/staff, new admission enquiries, monthly fee collection, pending fees and today's attendance percentage, subject to role-based visibility. Trend series cover monthly fee collection, class-wise student strength, monthly attendance and admission-enquiry status. Report filters are explicit and allow-listed per report. Exports are asynchronous, stored as private files, and audited when they contain sensitive data. V1 formats are PDF and Excel (`.xlsx`). Exact dashboard date windows and school report layouts remain configurable/open decisions.
+The dashboard summary covers total students, teachers/staff, new admission enquiries, monthly fee collection, pending fees and today's attendance percentage, subject to role-based visibility. “Today” and month boundaries use `Asia/Kolkata`; the active academic year is the default school-year filter. Trend series cover the trailing 12 completed calendar months. Report filters are explicit and allow-listed per report. Exports are asynchronous, stored as private files, and audited when they contain sensitive data. V1 formats are PDF and Excel (`.xlsx`) using the standard demo layout (school name/logo, report title and date range, filters, totals, tabular results, generated timestamp).
 
 ## 5. Request/response contract examples
 
@@ -369,7 +387,7 @@ Idempotency-Key: 8d2...unique-client-key
 {
   "studentFeeInstallmentIds": ["uuid-installment-1", "uuid-installment-2"],
   "amountPaise": 250000,
-  "currency": "INR"
+  "currencyCode": "INR"
 }
 ```
 
@@ -379,9 +397,9 @@ Idempotency-Key: 8d2...unique-client-key
 {
   "data": {
     "paymentId": "uuid-payment",
-    "status": "created",
+    "status": "CREATED",
     "amountPaise": 250000,
-    "currency": "INR",
+    "currencyCode": "INR",
     "provider": "razorpay",
     "providerOrderId": "order_xxx",
     "checkout": { "keyId": "public_key", "orderId": "order_xxx" }
@@ -492,11 +510,36 @@ The signed URL is a temporary bearer capability. Do not log it. After upload, cl
 }
 ```
 
+### 5.6. Current user and authorization summary
+
+```http
+GET /api/v1/me
+Authorization: Bearer <Firebase ID token>
+```
+
+**200 OK**
+
+```json
+{
+  "data": {
+    "userId": "uuid-user",
+    "displayName": "Asha Rao",
+    "email": "asha.rao@example.test",
+    "phone": null,
+    "roles": ["teacher"],
+    "permissions": ["attendance.read", "attendance.mark", "homework.read"]
+  },
+  "meta": { "requestId": "uuid", "timestamp": "2026-12-01T12:00:00Z" }
+}
+```
+
+The backend derives this response from the verified Firebase UID and active ERP account. Do not include the Firebase UID or ID token in the response. `permissions` is the union of the route permissions assigned through the caller's active roles; it does not replace record- or field-level checks. Multiple assigned roles may appear in `roles`. Record and field scopes are evaluated independently for every request, and access is denied when no assigned role grants the required permission.
+
 ## 6. State transitions and action APIs
 
 | Resource | Allowed transitions (illustrative baseline) | API action |
 | --- | --- | --- |
-| Admission application | DRAFT → SUBMITTED → UNDER_REVIEW → CORRECTION_REQUIRED → SUBMITTED; UNDER_REVIEW → APPROVED / REJECTED / WAITLISTED; APPROVED + required payment verified → CONVERTED | /submit, /request-correction, /approve, /reject, /waitlist, /convert |
+| Admission application | DRAFT → SUBMITTED → UNDER_REVIEW → CORRECTION_REQUIRED; UNDER_REVIEW → APPROVED / REJECTED / WAITLISTED; later payment/conversion work may transition APPROVED → CONVERTED after required payment verification | /review, /request-correction, /approve, /reject, /waitlist |
 | Payment | CREATED → PENDING → CAPTURED / FAILED; CAPTURED → PARTIALLY_REFUNDED / REFUNDED subject to amount | Provider webhook and refund actions; clients cannot set status |
 | Attendance correction | REQUESTED → APPROVED / REJECTED | /approve, /reject |
 | Timetable | DRAFT → VALIDATED → PUBLISHED; published version is not edited in place | /validate, /publish; create a new version for changes |
@@ -510,6 +553,9 @@ Final enum values must match the DDD status catalogue. This table expresses tran
 
 ## 7. Payment integration contract
 - Create payment intent on the server. Server calculates eligible amount and creates Razorpay order.
+- Demo environment uses Razorpay Test Mode only. The admission fee is a configurable demo value of INR 25,000 (`2500000` paise); it is not a production fee decision and no live charge is permitted.
+- Student-fee payments may be partial, but the server rejects an amount above the selected installments' outstanding balance. No excess-credit balance is created in the demo. Allocate captured student-fee payments FIFO against oldest outstanding installments.
+- Refund requests may be submitted by the payer or Accountant. Principal approval is required for every refund; Super Admin may approve as an audited override. Refund total cannot exceed eligible captured funds. Gateway charges are not passed to parents in the demo.
 - Return only the public checkout key and order identifier required by the client. Never return provider secret credentials.
 - Webhook endpoint verifies signature using the exact raw request body and configured secret from Secret Manager.
 - Persist provider event identity in payment_webhook_events under a unique provider/event key before applying effects.
@@ -522,22 +568,25 @@ Final enum values must match the DDD status catalogue. This table expresses tran
 ## 8. File service contract and security
 - GCS bucket is private; no public object ACLs.
 - Persist file_metadata and storage_object_key. Do not persist a permanent signed URL.
-- Validate file purpose, parent resource authorization, extension, MIME type, actual object metadata and configured size limit.
-- Use short-lived signed upload and download URLs. Re-authorize every download request against the parent record.
-- Quarantine files until scan/validation completes. Expose file status (PENDING, AVAILABLE, QUARANTINED, REJECTED) only if these enum values are adopted consistently.
+- Demo allow-list is PDF, JPEG and PNG, maximum 10 MiB per file; validate extension, detected MIME type and actual object metadata.
+- Use signed upload URLs expiring after 10 minutes and download URLs expiring after 5 minutes. Re-authorize every download request against the parent record.
+- Quarantine files and scan with ClamAV before making them available. Fail closed: if scanning is unavailable or returns an unknown result, keep the file quarantined. Allowed file states are `PENDING`, `AVAILABLE`, `QUARANTINED` and `REJECTED`.
+- Demo files and exports are synthetic only. Delete unassociated uploads after 24 hours, completed exports after 7 days, and clear the demo environment's files/data within 30 days after the demo ends.
 - Do not include signed URLs, tokens or sensitive document contents in application logs.
 
 ## 9. Notifications and background processing
 - Announcement publish resolves recipients server-side from announcement_class_sections and announcement_users.
 - Create in-app notifications for intended recipients; create notification_deliveries per channel attempt.
 - Push delivery references device_tokens. SMS/email delivery does not require a device token.
+- Demo push uses Expo Push with test devices only. SMS and email use a mock delivery adapter that records a `SIMULATED` outcome without contacting a recipient. WhatsApp is disabled.
+- Store the rendered title/body on each notification. Use `notification_templates` by template code/channel/version during rendering; the demo does not add a `notifications.template_id` foreign key.
 - Provider calls run in background workers with bounded retries, exponential backoff and terminal failure status.
 - API publish response should return accepted/queued status, not claim that all devices received the notification.
 - Use a transactional outbox or equivalent reliable handoff for database state changes that trigger external side effects.
 
 ## 10. Rate limiting, abuse prevention and observability
-- Apply per-IP limits to unauthenticated admission intake and webhook endpoints; apply per-user limits to login-adjacent and expensive read/write operations.
-- Apply stricter limits to OTP-related, invitation, upload-session and payment-intent endpoints.
+- Demo API is restricted to invited testers and synthetic data. Apply an in-process NestJS throttler (no Redis) with the demo deployment capped at one API instance: 120 requests/minute per authenticated user, 5 public application submissions/hour per IP, 10 upload sessions/hour per user, and 5 export jobs/hour per user. Firebase Auth applies its own OTP/login limits.
+- Limit provider webhook ingress to 60 requests/minute per source IP; verify the signature before processing. Retries and duplicates are handled idempotently.
 - Enforce request body size and upload size limits; reject unsupported content types.
 - Log requestId, actor user ID, route, status, latency and module; redact authorization headers, signed URLs, payment secrets and sensitive student fields.
 - Propagate requestId through background jobs and provider calls where possible.
@@ -595,19 +644,44 @@ Final enum values must match the DDD status catalogue. This table expresses tran
 | Exams + reporting | Exam setup, marks entry, publication, report-card snapshots, dashboards, reports and exports | Snapshot immutability, role-scoped reporting and export authorization pass. |
 | Hardening | Imports, file scanning, rate limits, observability, load tests, backups/restore rehearsal | UAT sign-off and production readiness gates pass. |
 
-## 15. Open decisions before production
-- Confirm SMS provider, email provider and exact delivery callbacks; WhatsApp remains P2.
-- Confirm admission application public intake strategy, CAPTCHA/abuse controls, OTP requirements and application fee policy.
-- Confirm exact role/permission matrix and whether Principal approval is required for specific state transitions.
-- Confirm attendance session model and permitted statuses; DDD unique key must align with API semantics.
-- Confirm exam grading rules, marks maximums, result moderation and report-card publication authority.
-- Confirm file size/type allow-list, malware scanning service and retention policy.
-- Confirm payment partial-capture/excess-credit policy and refund approval thresholds.
-- Confirm notification_templates relationship and whether notifications.template_id exists in DDD before coding.
-- Confirm whether approved-but-not-enrolled admission applications reserve class capacity.
-- Confirm leave types, leave approvers, attendance mapping, dashboard date windows and school-specific report layouts.
-- Confirm whether API uses offset pagination for all lists or cursor pagination for high-volume feeds.
-- Before production, evaluate Redis for caching and API rate limiting; it is intentionally excluded from the demo baseline.
+## 15. Demo baseline decisions and production follow-up
+
+The defaults below are approved for the single-school demonstration only. Use synthetic data and isolated DEV/UAT resources; these values do not represent school policy and must not be used for live student data or charges.
+
+### 15.1. Demo defaults
+
+| Area | Demo decision |
+| --- | --- |
+| Identity | Use a dedicated Firebase project. Parents authenticate with Firebase phone OTP using configured test numbers; staff use Firebase email/password; Super Admin requires MFA. The ERP API accepts only verified Firebase ID tokens. |
+| Roles and permissions | Seed the roles and grants in `API_AUTHORIZATION_MATRIX.md`. Include `parent` and `staff`; `staff` has only own leave/attendance defaults. Multiple active roles grant the union of permissions, while record/field checks remain mandatory. Super Admin is the only role that manages role mappings; every role change is audited. |
+| Demo data | Use synthetic names, addresses, records and documents only. Do not upload real student or guardian data. Clear demo records and files within 30 days after the demonstration ends. |
+| Public admissions | Use the shared online/offline application lifecycle. Enable public submission only for invited demo testers, limit to 5 new submissions per IP per hour, and omit CAPTCHA in the private demo. Disable anonymous draft resume and status lookup; show only the application number and confirmation after submit. |
+| Admission fee | Require an admission payment after approval for the online demo path; use configurable INR 25,000 (`2500000` paise) in Razorpay Test Mode. Offline applications use the same lifecycle and may be marked fee-exempt by Admission Staff with an audit reason. No live payment keys or charges. |
+| Capacity | Do not reserve seats for approved-but-not-enrolled applications. Count active annual enrollments, show an advisory capacity warning, and use the manual waitlist action. Do not auto-approve, reject or waitlist. |
+| Payment allocation/refunds | Permit partial student-fee payments up to outstanding balance; reject excess payment and do not create excess credit. Allocate captured funds FIFO. Accountant or payer may request refunds; Principal approves every refund, with audited Super Admin override. Refunds cannot exceed eligible captured funds; gateway fees are not passed to families. |
+| Providers | Use Razorpay Test Mode, Expo Push test devices, and mock SMS/email delivery adapters that record `SIMULATED` outcomes without contacting recipients. WhatsApp is disabled. Firebase test phone numbers are used instead of sending real OTPs. |
+| Notification templates | Render by `template_code`, `channel` and `version`; store the rendered title/body in each notification. Do not add `notifications.template_id`; keep `notification_templates` as a separate catalogue. |
+| Attendance and leave | Use `FULL_DAY` by default. Student statuses: `PRESENT`, `ABSENT`, `LATE`; staff statuses: `PRESENT`, `ABSENT`, `HALF_DAY`, `LEAVE`. Support full-day `CASUAL`, `SICK`, `EARNED`, `UNPAID` leave only. Principal approves; approved working days become `LEAVE`; no leave balances or partial-day requests. |
+| Exams and reports | Configure maximum marks per subject; demo default is 100. Use the sample percentage bands A1 (90–100), A2 (80–89.99), B1 (70–79.99), B2 (60–69.99), C1 (50–59.99), C2 (40–49.99), D (33–39.99), E (<33). Label these as sample demo grading, not official ICSE policy. Teachers submit; Academic Coordinator reviews, approves and publishes; no second approver. |
+| Dashboard/report windows | Use `Asia/Kolkata`; default to the active academic year. “Today” and month boundaries use school local time. Trends show the trailing 12 completed calendar months. Use the standard PDF/XLSX demo layout defined in Section 4.12. |
+| Files/exports | Allow PDF/JPEG/PNG up to 10 MiB; scan with ClamAV and fail closed. Upload URL expiry is 10 minutes; download URL expiry is 5 minutes. Delete unassociated uploads after 24 hours and exports after 7 days; delete all demo data/files within 30 days after the demo. |
+| Rate limits | Restrict the demo API to invited testers. Use one Cloud Run API instance and in-process throttling: 120 authenticated requests/minute/user, 5 public application submissions/hour/IP, 10 upload sessions/hour/user, 5 export jobs/hour/user, and 60 webhook requests/minute/source IP. No Redis in demo. |
+| Pagination/OpenAPI | Use offset pagination with `page` and `pageSize`. The Foundation OpenAPI 3.1 contract is `docs/openapi/foundation.v1.yaml`; extend it and generate client types per vertical slice before that slice is integrated. |
+| Production readiness | Before live use, replace demo providers and limits, obtain school approval for policy values and retention, use distributed rate limiting, and complete security/legal review. |
+
+### 15.2. Production follow-up
+
+These items do not block the synthetic-data demo, but must be reviewed before real users, real records, or live payments:
+
+- Select production SMS/email providers, consent language, sender identity, templates and delivery callbacks. WhatsApp remains out of V1/P2.
+- Replace the demo admission fee, applicant-verification flow, public abuse controls and capacity policy with school-approved decisions. Keep public status lookup disabled until an authenticated or high-entropy applicant-ownership flow is specified.
+- Obtain approval for the role-permission matrix and refund/approval separation; review the demo union rule and school-specific access requirements.
+- Replace sample grading/report layouts with school-approved rules for each grade level, moderation, correction and publication.
+- Confirm file allow-list/limits, scanning provider, expiry, legal retention and deletion rules; confirm application, audit, finance and minor-data retention.
+- Confirm partial-payment, excess-credit, gateway-fee, refund threshold and settlement policies with the school/payment provider.
+- Confirm leave types/approvers, attendance corrections/session policy, and whether approved admissions reserve capacity.
+- Complete all request/response DTOs and exact resource enums in OpenAPI before implementing each endpoint; preserve API Design as the narrative source of truth.
+- Evaluate Redis or another distributed limiter/cache for production traffic and document measured need, cost and failure behavior.
 
 ## 16. Traceability to SDD and DDD
 
@@ -627,8 +701,8 @@ Final enum values must match the DDD status catalogue. This table expresses tran
 | Calendar | Calendar/event workflow | school_calendars, calendar_events, calendar_event_class_sections |
 | Dashboard/reports/exports | Role-scoped reports and private export files | export_jobs, file_metadata, audit_logs and relevant domain tables |
 
-## Appendix A — Example OpenAPI path conventions
-The endpoint catalogue is the normative route inventory for this version. When generating OpenAPI 3.1 YAML, use these conventions:
+## Appendix A — OpenAPI contract conventions
+The endpoint catalogue is the normative route inventory for this version. `docs/openapi/foundation.v1.yaml` defines the first executable contract slice; extend the OpenAPI 3.1 document as vertical slices are prepared. Use these conventions:
 - One operationId per method/path, stable and unique (e.g. createPaymentIntent, publishHomework).
 - Reusable schemas for ErrorResponse, SuccessMeta, PaginationMeta, UUID, MoneyPaise, DateOnly and Timestamp.
 - Reusable security scheme firebaseBearer for protected operations; webhook route explicitly has no Firebase bearer security and documents signature verification.

@@ -31,7 +31,7 @@ import CheckIcon from '@mui/icons-material/Check'
 import CloseIcon from '@mui/icons-material/Close'
 import { usePermission } from '@/shared/rbac/usePermission'
 import { useAuth } from '@/modules/auth/AuthContext'
-import { isMockMode } from '@/shared/lib/firebase'
+import { isAdmissionsMockMode as isMockMode } from '@/shared/lib/firebase'
 import { listClasses } from '@/modules/academics/api'
 import {
   approveApplication,
@@ -91,16 +91,19 @@ export function ApplicationDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { can } = usePermission()
+  const { can, canAction } = usePermission()
   const { user } = useAuth()
   const canWrite = can('admissions:write')
+  const canReview = canAction('admissions.review', 'admissions:write')
+  const canApprove = canAction('admissions.approve', 'admissions:write')
+  const canDecide = canAction('admissions.decide', 'admissions:write')
 
   const { data: app, isLoading, isError, refetch } = useQuery({
     queryKey: ['application', id],
     queryFn: () => getApplication(id!),
     enabled: !!id,
   })
-  const { data: classes = [] } = useQuery({ queryKey: ['classes-all'], queryFn: () => listClasses() })
+  const { data: classes = [] } = useQuery({ queryKey: ['classes-all'], queryFn: () => listClasses(), enabled: isMockMode })
 
   const [rejectOpen, setRejectOpen] = useState(false)
   const [correctOpen, setCorrectOpen] = useState(false)
@@ -109,6 +112,7 @@ export function ApplicationDetailPage() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['application', id] }),
       queryClient.invalidateQueries({ queryKey: ['applications'] }),
+      queryClient.invalidateQueries({ queryKey: ['application-summary'] }),
       queryClient.invalidateQueries({ queryKey: ['applications-report'] }),
       queryClient.invalidateQueries({ queryKey: ['students'] }),
       queryClient.invalidateQueries({ queryKey: ['classes'] }),
@@ -152,10 +156,11 @@ export function ApplicationDetailPage() {
   )
 
   const requestedClass = classes.find((c) => c.id === app.applyingForClassId)
-  const className = requestedClass?.name ?? app.applyingForClassId
-  const availableSeats = requestedClass ? Math.max(0, requestedClass.seatCapacity - requestedClass.occupiedSeats) : null
+  const className = app.applyingForClassName ?? requestedClass?.name ?? app.applyingForClassId
+  const availableSeats = isMockMode && requestedClass ? Math.max(0, requestedClass.seatCapacity - requestedClass.occupiedSeats) : null
   const actionPending = action.isPending || noteAction.isPending || docMutation.isPending
-  const canAct = canWrite && ['submitted', 'under_review', 'correction_requested', 'waitlisted'].includes(app.status)
+  const canAct = (isMockMode ? canWrite : canReview || canApprove || canDecide) &&
+    ['submitted', 'under_review'].includes(app.status)
 
   return (
     <Box>
@@ -169,7 +174,7 @@ export function ApplicationDetailPage() {
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 2 }}>
             <Box>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                <Typography variant="h5">{app.id}</Typography>
+                <Typography variant="h5">{app.applicationNumber ?? app.id}</Typography>
                 <Chip label={STATUS_LABELS[app.status]} color={STATUS_COLORS[app.status]} size="small" />
                 <Chip label={app.source} variant="outlined" size="small" />
               </Box>
@@ -180,29 +185,29 @@ export function ApplicationDetailPage() {
             </Box>
             {canAct && (
               <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-                {app.status === 'submitted' && (
+                {app.status === 'submitted' && canReview && (
                   <Button variant="outlined" disabled={actionPending} onClick={() => action.mutate('review')}>Start review</Button>
                 )}
-                {app.status !== 'submitted' && (
+                {app.status === 'under_review' && (
                   <>
-                    <Button
+                    {canApprove && <Button
                       variant="contained" color="success"
                       onClick={() => action.mutate('approve')}
                       disabled={actionPending}
                     >
                       Approve
-                    </Button>
-                    <Button variant="outlined" onClick={() => action.mutate('waitlist')} disabled={actionPending}>
+                    </Button>}
+                    {canDecide && <Button variant="outlined" onClick={() => action.mutate('waitlist')} disabled={actionPending}>
                       Waitlist
-                    </Button>
+                    </Button>}
                   </>
                 )}
-                <Button variant="outlined" color="warning" disabled={actionPending} onClick={() => { noteAction.reset(); setCorrectOpen(true) }}>
+                {app.status === 'under_review' && canReview && <Button variant="outlined" color="warning" disabled={actionPending} onClick={() => { noteAction.reset(); setCorrectOpen(true) }}>
                   Request corrections
-                </Button>
-                <Button variant="outlined" color="error" disabled={actionPending} onClick={() => { noteAction.reset(); setRejectOpen(true) }}>
+                </Button>}
+                {app.status === 'under_review' && canDecide && <Button variant="outlined" color="error" disabled={actionPending} onClick={() => { noteAction.reset(); setRejectOpen(true) }}>
                   Reject
-                </Button>
+                </Button>}
               </Box>
             )}
             {isMockMode && canWrite && app.status === 'payment_pending' && (
@@ -228,7 +233,7 @@ export function ApplicationDetailPage() {
           {app.correctionNote && app.status === 'correction_requested' && (
             <Alert severity="warning" sx={{ mt: 2 }}>Corrections requested: {app.correctionNote}</Alert>
           )}
-          {app.status === 'enrolled' && (
+          {isMockMode && app.status === 'enrolled' && (
             <Alert severity="success" sx={{ mt: 2 }}>
               Fee paid on {app.paidAt}. Student profile created
               {app.enrolledStudentId && (
@@ -286,7 +291,7 @@ export function ApplicationDetailPage() {
                         color={d.status === 'verified' ? 'success' : d.status === 'rejected' ? 'error' : 'default'}
                         sx={{ textTransform: 'capitalize', mr: 0.5 }}
                       />
-                      {canWrite && d.status === 'pending' && (
+                      {isMockMode && canWrite && d.status === 'pending' && (
                         <>
                           <Tooltip title="Verify">
                             <span>
@@ -314,7 +319,7 @@ export function ApplicationDetailPage() {
             </CardContent>
           </Card>
 
-          <Card variant="outlined">
+          {isMockMode && <Card variant="outlined">
             <CardContent>
               <Typography variant="h6" gutterBottom>Admission fee</Typography>
               <Field label="Amount" value={`₹${app.admissionFeeAmount.toLocaleString('en-IN')}`} />
@@ -323,7 +328,7 @@ export function ApplicationDetailPage() {
               } />
               {app.paidAt && <Field label="Paid on" value={app.paidAt} />}
             </CardContent>
-          </Card>
+          </Card>}
         </Grid>
       </Grid>
 

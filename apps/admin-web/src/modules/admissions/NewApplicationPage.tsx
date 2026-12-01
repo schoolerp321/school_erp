@@ -12,8 +12,9 @@ export function NewApplicationPage() {
     mutationFn: createApplication,
     onSuccess: (app) => {
       queryClient.invalidateQueries({ queryKey: ['applications'] })
+      queryClient.invalidateQueries({ queryKey: ['application-summary'] })
       queryClient.invalidateQueries({ queryKey: ['applications-report'] })
-      navigate(`/admissions/${app.id}`)
+      if ('id' in app) navigate(`/admissions/${app.id}`)
     },
   })
 

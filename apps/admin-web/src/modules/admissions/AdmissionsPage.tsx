@@ -19,6 +19,7 @@ import {
   TextField,
   Tooltip,
   Typography,
+  TablePagination,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import SearchIcon from '@mui/icons-material/Search'
@@ -26,43 +27,43 @@ import LinkIcon from '@mui/icons-material/Link'
 import WarningAmberIcon from '@mui/icons-material/WarningAmber'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import { usePermission } from '@/shared/rbac/usePermission'
-import { listClasses } from '@/modules/academics/api'
-import { isDuplicate, listApplications } from './api'
+import { isAdmissionsMockMode as isMockMode } from '@/shared/lib/firebase'
+import { getAdmissionOptions, getApplicationSummary, isDuplicate, listApplicationsPage } from './api'
 import { STATUS_COLORS, STATUS_LABELS, type ApplicationStatus } from './types'
 
 export function AdmissionsPage() {
   const navigate = useNavigate()
-  const { can } = usePermission()
-  const canWrite = can('admissions:write')
+  const { canAction } = usePermission()
+  const canCreate = canAction('admissions.create', 'admissions:write')
 
   const [copyStatus, setCopyStatus] = useState<'success' | 'error' | null>(null)
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState<ApplicationStatus | ''>('')
   const [source, setSource] = useState<'online' | 'offline' | ''>('')
   const [classId, setClassId] = useState('')
+  const [page, setPage] = useState(0)
+  const [pageSize, setPageSize] = useState(20)
 
-  const { data: classes = [] } = useQuery({ queryKey: ['classes-all'], queryFn: () => listClasses() })
-  const { data: allApplications = [] } = useQuery({
-    queryKey: ['applications'],
-    queryFn: () => listApplications(),
+  const { data: options } = useQuery({ queryKey: ['admission-options'], queryFn: getAdmissionOptions })
+  const classes = options?.classes ?? []
+  const { data: counts = {} } = useQuery({
+    queryKey: ['application-summary'],
+    queryFn: getApplicationSummary,
   })
-  const { data: applications = [], isLoading, isError, refetch } = useQuery({
-    queryKey: ['applications', search, status, source, classId],
-    queryFn: () =>
-      listApplications({
+  const { data: applicationPage, isLoading, isError, refetch } = useQuery({
+    queryKey: ['applications-page', search, status, source, classId, page, pageSize],
+    queryFn: () => listApplicationsPage({
         search,
         status: status || undefined,
         source: source || undefined,
         classId: classId || undefined,
+        page: page + 1,
+        pageSize,
       }),
   })
+  const applications = applicationPage?.items ?? []
 
   const className = (id: string) => classes.find((c) => c.id === id)?.name ?? id
-
-  const counts = allApplications.reduce<Record<string, number>>((acc, a) => {
-    acc[a.status] = (acc[a.status] ?? 0) + 1
-    return acc
-  }, {})
 
   return (
     <Box>
@@ -85,7 +86,7 @@ export function AdmissionsPage() {
               Copy application link
             </Button>
           </Tooltip>
-          {canWrite && (
+          {canCreate && (
             <Button variant="contained" startIcon={<AddIcon />} onClick={() => navigate('/admissions/new')}>
               New application
             </Button>
@@ -108,7 +109,7 @@ export function AdmissionsPage() {
               label={`${STATUS_LABELS[s]}: ${counts[s]}`}
               color={STATUS_COLORS[s]}
               variant={status === s ? 'filled' : 'outlined'}
-              onClick={() => setStatus(status === s ? '' : s)}
+              onClick={() => { setStatus(status === s ? '' : s); setPage(0) }}
             />
           ))}
       </Box>
@@ -119,7 +120,7 @@ export function AdmissionsPage() {
           label="Search applications"
           placeholder="ID, student or guardian"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => { setSearch(e.target.value); setPage(0) }}
           slotProps={{
             input: {
               startAdornment: (
@@ -132,7 +133,7 @@ export function AdmissionsPage() {
         />
         <TextField
           size="small" select label="Status" value={status}
-          onChange={(e) => setStatus(e.target.value as ApplicationStatus | '')}
+          onChange={(e) => { setStatus(e.target.value as ApplicationStatus | ''); setPage(0) }}
           sx={{ minWidth: 180 }}
         >
           <MenuItem value="">All statuses</MenuItem>
@@ -142,7 +143,7 @@ export function AdmissionsPage() {
         </TextField>
         <TextField
           size="small" select label="Source" value={source}
-          onChange={(e) => setSource(e.target.value as 'online' | 'offline' | '')}
+          onChange={(e) => { setSource(e.target.value as 'online' | 'offline' | ''); setPage(0) }}
           sx={{ minWidth: 130 }}
         >
           <MenuItem value="">All sources</MenuItem>
@@ -151,7 +152,7 @@ export function AdmissionsPage() {
         </TextField>
         <TextField
           size="small" select label="Class" value={classId}
-          onChange={(e) => setClassId(e.target.value)}
+          onChange={(e) => { setClassId(e.target.value); setPage(0) }}
           sx={{ minWidth: 150 }}
         >
           <MenuItem value="">All classes</MenuItem>
@@ -188,8 +189,8 @@ export function AdmissionsPage() {
               >
                 <TableCell>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                    {a.id}
-                    {isDuplicate(a, allApplications) && (
+                    {a.applicationNumber ?? a.id}
+                    {isMockMode && isDuplicate(a, applications) && (
                       <Tooltip title="Possible duplicate application">
                         <WarningAmberIcon color="warning" fontSize="small" />
                       </Tooltip>
@@ -220,6 +221,15 @@ export function AdmissionsPage() {
           </TableBody>
         </Table>
       </TableContainer>
+      <TablePagination
+        component="div"
+        count={applicationPage?.totalItems ?? 0}
+        page={page}
+        onPageChange={(_, nextPage) => setPage(nextPage)}
+        rowsPerPage={pageSize}
+        onRowsPerPageChange={(event) => { setPageSize(Number(event.target.value)); setPage(0) }}
+        rowsPerPageOptions={isMockMode ? [10, 20, 50, 100] : [20, 50, 100]}
+      />
     </Box>
   )
 }

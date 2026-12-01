@@ -14,10 +14,11 @@ import {
   signOut,
   type User,
 } from 'firebase/auth'
-import { auth, isMockMode } from '@/shared/lib/firebase'
+import { auth, isFirebaseEnabled } from '@/shared/lib/firebase'
 import type { AuthUser, Role } from '@/shared/types/roles'
 import { useQueryClient } from '@tanstack/react-query'
 import { ROLES, ROLE_LABELS } from '@/shared/types/roles'
+import { apiClient } from '@/shared/api/client'
 
 interface AuthContextValue {
   user: AuthUser | null
@@ -38,6 +39,8 @@ function mockUser(role: Role): AuthUser {
     email: 'admin@school.test',
     displayName: `Mock ${ROLE_LABELS[role]}`,
     role,
+    roles: [role],
+    permissions: [],
   }
 }
 
@@ -46,25 +49,26 @@ function validRole(value: unknown, fallback: Role): Role {
 }
 
 function initialUser() {
-  if (!isMockMode || localStorage.getItem(MOCK_SESSION_KEY) !== 'active') return null
+  if (isFirebaseEnabled || localStorage.getItem(MOCK_SESSION_KEY) !== 'active') return null
   return mockUser(validRole(localStorage.getItem(MOCK_ROLE_KEY), 'super_admin'))
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(initialUser)
-  const [loading, setLoading] = useState(!isMockMode)
+  const [loading, setLoading] = useState(isFirebaseEnabled)
   const currentUser = useRef(user)
   const queryClient = useQueryClient()
 
   const updateUser = useCallback((next: AuthUser | null) => {
     const previous = currentUser.current
-    if (previous?.uid !== next?.uid || previous?.role !== next?.role) queryClient.clear()
+    if (previous?.uid !== next?.uid || previous?.role !== next?.role ||
+      previous?.permissions.join('|') !== next?.permissions.join('|')) queryClient.clear()
     currentUser.current = next
     setUser(next)
   }, [queryClient])
 
   useEffect(() => {
-    if (isMockMode) return
+    if (!isFirebaseEnabled) return
     let version = 0
     const unsubscribe = onIdTokenChanged(auth!, async (fbUser: User | null) => {
       const request = ++version
@@ -72,12 +76,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       try {
         if (fbUser) {
-          const token = await fbUser.getIdTokenResult()
+          const { data } = await apiClient.get<{
+            userId: string
+            displayName: string | null
+            email: string | null
+            roles: string[]
+            permissions: string[]
+          }>('/me')
+          const roles = data.roles.filter((role): role is Role => (ROLES as readonly string[]).includes(role))
+          if (!roles.length) throw new Error('The ERP user has no configured role.')
           next = {
             uid: fbUser.uid,
-            email: fbUser.email,
-            displayName: fbUser.displayName,
-            role: validRole(token.claims.role, 'staff'),
+            email: data.email,
+            displayName: data.displayName ?? fbUser.displayName,
+            role: roles[0],
+            roles,
+            permissions: data.permissions,
           }
         }
       } catch {
@@ -93,7 +107,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [updateUser])
 
   const login = useCallback(async (email: string, password: string) => {
-    if (isMockMode) {
+    if (!isFirebaseEnabled) {
       const role = validRole(localStorage.getItem(MOCK_ROLE_KEY), 'super_admin')
       localStorage.setItem(MOCK_SESSION_KEY, 'active')
       updateUser(mockUser(role))
@@ -103,7 +117,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [updateUser])
 
   const logout = useCallback(async () => {
-    if (isMockMode) {
+    if (!isFirebaseEnabled) {
       localStorage.removeItem(MOCK_SESSION_KEY)
     } else {
       await signOut(auth!)
@@ -112,7 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [updateUser])
 
   const setMockRole = useCallback((role: Role) => {
-    if (!isMockMode || !currentUser.current) return
+    if (isFirebaseEnabled || !currentUser.current) return
     localStorage.setItem(MOCK_ROLE_KEY, role)
     updateUser(mockUser(role))
   }, [updateUser])

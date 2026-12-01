@@ -1,0 +1,179 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../../apps/backend/src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserAccountStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+  DEACTIVATED
+
+  @@map("user_account_status")
+}
+
+enum AdmissionApplicationStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  CORRECTION_REQUIRED
+  APPROVED
+  REJECTED
+  WAITLISTED
+  WITHDRAWN
+  CONVERTED
+
+  @@map("admission_application_status")
+}
+
+enum AdmissionApplicationMode {
+  ONLINE
+  OFFLINE
+
+  @@map("admission_application_mode")
+}
+
+model AcademicYear {
+  id           String                 @id @default(uuid()) @db.Uuid
+  name         String                 @unique @db.VarChar(32)
+  startDate    DateTime               @map("start_date") @db.Date
+  endDate      DateTime               @map("end_date") @db.Date
+  isCurrent    Boolean                @default(false) @map("is_current")
+  applications AdmissionApplication[]
+
+  @@map("academic_years")
+}
+
+model SchoolClass {
+  id           String                 @id @default(uuid()) @db.Uuid
+  name         String                 @unique @db.VarChar(80)
+  sortOrder    Int                    @map("sort_order")
+  isActive     Boolean                @default(true) @map("is_active")
+  applications AdmissionApplication[]
+
+  @@index([isActive, sortOrder])
+  @@map("classes")
+}
+
+model User {
+  id            String     @id @default(uuid()) @db.Uuid
+  firebaseUid   String     @unique @map("firebase_uid") @db.VarChar(128)
+  email         String?    @db.VarChar(320)
+  phone         String?    @db.VarChar(32)
+  displayName   String?    @map("display_name") @db.VarChar(160)
+  accountStatus UserAccountStatus @default(ACTIVE) @map("account_status")
+  lastLoginAt   DateTime?  @map("last_login_at") @db.Timestamptz(6)
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  roles         UserRole[]
+  assignments   UserRole[] @relation("RoleAssigner")
+  auditLogs     AuditLog[]
+  reviewedAdmissionApplications AdmissionApplication[] @relation("AdmissionReviewer")
+
+  @@index([accountStatus])
+  @@map("users")
+}
+
+model AdmissionApplication {
+  id                    String                       @id @default(uuid()) @db.Uuid
+  applicationNumber     String                       @unique @map("application_number") @db.VarChar(32)
+  academicYearId        String                       @map("academic_year_id") @db.Uuid
+  applyingForClassId    String                       @map("applying_for_class_id") @db.Uuid
+  applicationMode       AdmissionApplicationMode    @map("application_mode")
+  status                AdmissionApplicationStatus  @default(SUBMITTED)
+  studentFirstName      String                       @map("student_first_name") @db.VarChar(80)
+  studentLastName       String                       @map("student_last_name") @db.VarChar(80)
+  dateOfBirth           DateTime                     @map("date_of_birth") @db.Date
+  gender                String                       @db.VarChar(16)
+  guardianName          String                       @map("guardian_name") @db.VarChar(160)
+  guardianRelation      String                       @map("guardian_relation") @db.VarChar(32)
+  guardianPhone         String                       @map("guardian_phone") @db.VarChar(32)
+  guardianEmail         String?                      @map("guardian_email") @db.VarChar(320)
+  address               String                       @db.Text
+  correctionNote        String?                      @map("correction_note") @db.Text
+  rejectionReason       String?                      @map("rejection_reason") @db.Text
+  submittedAt           DateTime                     @default(now()) @map("submitted_at") @db.Timestamptz(6)
+  reviewedBy            String?                      @map("reviewed_by") @db.Uuid
+  reviewedAt            DateTime?                    @map("reviewed_at") @db.Timestamptz(6)
+  createdAt             DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  academicYear          AcademicYear                 @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  applyingForClass      SchoolClass                  @relation(fields: [applyingForClassId], references: [id], onDelete: Restrict)
+  reviewer              User?                        @relation("AdmissionReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+
+  @@index([status, submittedAt])
+  @@index([academicYearId, status])
+  @@index([applyingForClassId, status])
+  @@map("admission_applications")
+}
+
+model Role {
+  id            String           @id @default(uuid()) @db.Uuid
+  code          String           @unique @db.VarChar(64)
+  name          String           @db.VarChar(120)
+  description   String?          @db.Text
+  isSystemRole  Boolean          @default(true) @map("is_system_role")
+  users         UserRole[]
+  permissions   RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique @db.VarChar(120)
+  module      String           @db.VarChar(64)
+  action      String           @db.VarChar(64)
+  description String?          @db.Text
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model UserRole {
+  userId     String    @map("user_id") @db.Uuid
+  roleId     String    @map("role_id") @db.Uuid
+  assignedBy String?   @map("assigned_by") @db.Uuid
+  assignedAt DateTime  @default(now()) @map("assigned_at") @db.Timestamptz(6)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  role       Role      @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  assigner   User?     @relation("RoleAssigner", fields: [assignedBy], references: [id], onDelete: SetNull)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String     @map("role_id") @db.Uuid
+  permissionId String     @map("permission_id") @db.Uuid
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  permission  Permission @relation(fields: [permissionId], references: [id], onDelete: Restrict)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String   @db.VarChar(120)
+  entityType  String   @map("entity_type") @db.VarChar(120)
+  entityId    String?  @map("entity_id") @db.VarChar(128)
+  oldValues   Json?    @map("old_values") @db.JsonB
+  newValues   Json?    @map("new_values") @db.JsonB
+  ipAddress   String?  @map("ip_address") @db.Inet
+  userAgent   String?  @map("user_agent") @db.Text
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([actorUserId, createdAt])
+  @@index([entityType, entityId, createdAt])
+  @@map("audit_logs")
+}

@@ -1,14 +1,14 @@
 # Database Design Document
 DOCUMENT
 School Management ERP
-Version 1.2 | 1 December 2026
+Version 1.3 | 1 December 2026
 PostgreSQL • Prisma ORM • Google Cloud SQL
 
 Document control
 
 | Item | Description |
 | --- | --- |
-| Status | Consolidated database design baseline; validate against school-specific forms and policies before production migration. |
+| Status | Consolidated database design baseline; includes demo role and notification-template defaults; validate school-specific policies before production migration. |
 | Scope | Initial ICSE school; Nursery–Class 10; approximately 2,500 students; one campus; English. |
 | Clients | Parent app, teacher app and admin portal. |
 | Database | PostgreSQL on Google Cloud SQL; Prisma for ORM and migrations; parameterized SQL for complex reports. |
@@ -20,6 +20,7 @@ Revision history
 | Version | Date | Change |
 | --- | --- | --- |
 | 1.2 | 1 Dec 2026 | Aligned lifecycle, profile-change, staff-leave, report/export data definitions and ERD references with the PRD/API contract. |
+| 1.3 | 1 Dec 2026 | Added Parent/Guardian and Other Staff to the seeded role catalogue; fixed the demo notification-template relationship without a notifications.template_id FK; aligned database decision tracking to the v1.4 synthetic-data demo baseline. |
 
 Contents
 - 1. Scope and principles
@@ -30,7 +31,7 @@ Contents
 - 6. Security, retention and deletion
 - 7. Prisma implementation guidance
 - 8. Migration, backup and recovery
-- 9. Open school decisions
+- 9. Demo baseline and production decisions
 - Appendix: relationship and status catalogue
 
 ## 1. Scope and design principles
@@ -70,7 +71,7 @@ A User is a login identity mapped to Firebase Authentication. Guardian and Staff
 | users | id UUID PK; firebase_uid VARCHAR; email/phone nullable; display_name; account_status; last_login_at | firebase_uid unique; partial unique normalized email/phone when present. |
 | guardians | id UUID PK; user_id UUID nullable unique FK; full_name; relationship; email; phone; address; verification_status | Guardian profile may exist without a login. |
 | student_guardians | id UUID PK; student_id FK; guardian_id FK; relationship; is_primary_login; is_primary_contact; verified_at; linked_by | Unique(student_id,guardian_id); partial unique student_id WHERE is_primary_login=true; backend verifies guardian link. |
-| roles | id UUID PK; code unique; name; description; is_system_role | Seed Super Admin, Admission Staff, Accountant, Academic Coordinator, Teacher, Principal. |
+| roles | id UUID PK; code unique; name; description; is_system_role | Seed Super Admin, Principal, Admission Staff, Accountant, Academic Coordinator, Teacher, Parent/Guardian (`parent`), and Other Staff (`staff`). |
 | permissions | id UUID PK; code unique; module; action; description | Seeded permission catalogue. |
 | user_roles | user_id FK; role_id FK; assigned_by; assigned_at | Composite PK(user_id,role_id); users may hold multiple roles. |
 | role_permissions | role_id FK; permission_id FK | Composite PK(role_id,permission_id). |
@@ -93,7 +94,7 @@ Online and staff-entered offline applications use one workflow. Application guar
 
 | Table | Important columns (types) | Constraints / design notes |
 | --- | --- | --- |
-| admission_applications | id UUID PK; application_number unique; academic_year_id FK; applicant details; guardian snapshot; application_mode; status; submitted_at; reviewed_by; converted_student_id unique nullable | Retain incomplete/rejected/withdrawn applications subject to retention policy; conversion only after approval and verified required payment. |
+| admission_applications | id UUID PK; application_number unique; academic_year_id FK; applying_for_class_id FK; application_mode enum ONLINE/OFFLINE; status enum DRAFT/SUBMITTED/UNDER_REVIEW/CORRECTION_REQUIRED/APPROVED/REJECTED/WAITLISTED/WITHDRAWN/CONVERTED; student name/DOB/gender; guardian name/relation/phone/email snapshot; address; correction_note; rejection_reason; submitted_at; reviewed_by FK nullable; reviewed_at; created_at; updated_at | The first implemented admissions slice stores the applicant and guardian snapshot and supports staff review decisions. Retain applications subject to policy; payment/document/conversion relationships are later slice work. |
 | application_documents | id UUID PK; application_id FK; file_metadata_id FK; document_type; verification_status; verified_by; rejection_reason | Private GCS file; retain verification history if documents are replaced. |
 | admission_application_payments | id UUID PK; application_id FK; payment_id unique FK | Connects pre-student admission payment to application; admission payment cannot be allocated to student fee installments. |
 
@@ -263,7 +264,7 @@ Index according to measured access patterns. Validate using representative synth
 | Student lifecycle | Index(student_id,effective_date DESC); partial unique source_enrollment_id where not null to prevent duplicate progression/withdrawal decisions. |
 | Staff leave | Index(staff_id,start_date,end_date); index(status,submitted_at). |
 | Exports | Index(requested_by,requested_at DESC); index(status,requested_at); index(output_file_metadata_id). |
-| Admissions | Unique application_number; index(status,submitted_at); unique converted_student_id where non-null. |
+| Admissions | Unique application_number; indexes (status,submitted_at), (academic_year_id,status), and (applying_for_class_id,status); unique converted_student_id where non-null when conversion model is added. |
 | Academic structure | Unique class_sections(academic_year_id,class_id,section_id); unique class_subjects(academic_year_id,class_id,subject_id). |
 | Installments | Index(due_date,status); index(student_fee_id,sequence_number). |
 | Payments | Unique payment_number; partial unique idempotency_key; index(status,created_at). |
@@ -337,22 +338,21 @@ Prisma model inventory in Section 3 and table definitions in Section 4 are the c
 - Seed only reference data and baseline roles/permissions; never seed real student or financial data.
 - Initial recovery baseline: daily automated backup, point-in-time recovery where supported, RPO 24 hours and RTO 8 hours; periodically test restores.
 
-## 9. Open school decisions and implementation checklist
+## 9. Demo baseline and production decisions
 
-| Open item | Database treatment pending confirmation |
-| --- | --- |
-| Partial payment, installments, late fee, discount | Schema supports configurable schedules, allocations and adjustments. |
-| Refund approval matrix | Store requester, approver, status and audit trail. |
-| Admission fee amount/requirement | Configurable admission fee and verified-payment gate. |
-| Attendance sessions/correction window | FULL_DAY default; configurable session codes and correction policy. |
-| Grading scales/report-card format | Versioned grading scales and immutable snapshots. |
-| Timetable bell schedule/rooms | Reusable period slots and room label; refine from actual timetable. |
-| Guardian verification/secondary login | One verified primary login per student in V1; extensible relationship. |
-| Leave types/approval/attendance mapping | Store requests and decisions; configure types and approver policy after school confirmation. |
-| Admission capacity reservations | Count enrolled students; confirm whether approved-but-not-enrolled applications reserve seats before implementing reservations. |
-| Export retention/expiry | Private generated files with access audit; confirm expiry and retention period with school/legal stakeholders. |
-| Retention periods | Configurable retention/archival; school and legal approval required. |
-| Timezone/calendar | Asia/Kolkata initial default; configurable. |
+For synthetic-data demo implementation, API Design v1.4 supplies the concrete behavior for these flexible schema areas. Do not interpret the configurable schema as permission to invent different demo behavior.
+
+| Area | Demo baseline | Production follow-up |
+| --- | --- | --- |
+| Payments and refunds | Partial payments up to outstanding balance; FIFO allocation; no excess credit; Principal approval, with audited Super Admin override. | School/provider approval for payment, settlement, refund, gateway-fee and offline-reconciliation policies. |
+| Admission fee and capacity | INR 25,000 in Razorpay Test Mode for online demo applications; offline fee exemption requires Admission Staff audit reason; no seat reservation or automatic decision. | Approve fee, payment requirement, capacity rules and reservation policy. |
+| Attendance and leave | FULL_DAY; student PRESENT/ABSENT/LATE; staff PRESENT/ABSENT/HALF_DAY/LEAVE; CASUAL/SICK/EARNED/UNPAID full-day leave; Principal approves. | Approve session/correction windows, late/half-day handling, leave types and approver hierarchy. |
+| Grading and reports | Sample 100-mark grading bands and standard demo report layout; Academic Coordinator publishes. | Approve grade-level scales, rounding, absent/exempt treatment, moderation and report-card layout. |
+| Guardian access | One verified primary login per student in the demo; access still requires an authenticated guardian-student link. | Approve guardian verification and any additional/secondary guardian login flows. |
+| Files and exports | Demo file limits/expiry and 30-day demo cleanup are defined in API Design v1.4; files remain private and audited. | Approve legal retention, deletion, export expiry and scanning policy. |
+| Timezone/calendar | `Asia/Kolkata` for demo date boundaries and the school calendar. | Confirm school timezone, holidays and calendar rules. |
+
+The demo provider set and all other API defaults are listed in API Design v1.4. Production providers, privacy/legal review, retention and operational support require approval before live use.
 
 - Obtain school admission forms, fee structures, installment examples, attendance register, exam/grading samples and timetable.
 - Confirm exact school-specific fields and status values before migration freeze.
@@ -472,7 +472,7 @@ The complete logical Mermaid ERDs are maintained in [ER_DIAGRAM.md](ER_DIAGRAM.m
 - Parent V1 reads homework and authorized attachments only; there is no submission table or submission workflow in V1.
 - Create `announcements` and audience rows in `announcement_class_sections` and/or `announcement_users`.
 - Resolve recipients and create per-user `notifications`; create one `notification_deliveries` row per channel attempt. `device_tokens` are relevant only to push delivery.
-- Record provider response, status, retry count and timestamps per delivery. SMS/email delivery must not require a device token. Confirm whether `notifications.template_id` exists before coding a template FK.
+- Record provider response, status, retry count and timestamps per delivery. SMS/email delivery must not require a device token. Templates are resolved by `template_code`, channel and version; rendered title/body are stored on `notifications`. The demo schema does not add `notifications.template_id`.
 ### D.10 Files, imports, calendar and audit
 - Upload: create pending `file_metadata`, issue short-lived upload URL, verify object metadata and scan outcome, then associate to `application_documents`, `homework_attachments`, `student_documents`, `staff_documents` or `report_card_snapshots` as applicable.
 - Download: authorize the requesting actor against the parent domain record, verify file is available, and issue short-lived signed URL. Store object key, never permanent signed URL.
